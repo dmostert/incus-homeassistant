@@ -16,6 +16,7 @@ of the official Go client (``github.com/lxc/incus/client``):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import ssl
@@ -91,6 +92,9 @@ def build_ssl_context(params: IncusConnectionParams) -> ssl.SSLContext:
     The client certificate/key are written to a private temporary file only for
     the duration of :meth:`ssl.SSLContext.load_cert_chain` (which reads them
     eagerly), so no long lived secret is left on disk.
+
+    This performs blocking filesystem and OpenSSL I/O; callers on the event
+    loop must run it in an executor (e.g. ``asyncio.to_thread``).
     """
     context = ssl.create_default_context()
 
@@ -152,7 +156,7 @@ class IncusClient:
         elif self.params.connection_type == CONNECTION_TLS:
             if not self.params.host:
                 raise IncusConnectionError("No host configured for TLS connection")
-            ssl_context = build_ssl_context(self.params)
+            ssl_context = await asyncio.to_thread(build_ssl_context, self.params)
             connector = aiohttp.TCPConnector(ssl=ssl_context)
             self._base_url = f"https://{self.params.host}:{self.params.port}"
         else:
