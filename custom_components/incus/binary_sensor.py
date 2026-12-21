@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import STATUS_ERROR
 from .coordinator import IncusCoordinator, InstanceData
-from .entity import EntityDiscoverer, IncusInstanceEntity
+from .entity import EntityDiscoverer, IncusInstanceEntity, instance_selected
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -82,7 +82,11 @@ async def async_setup_entry(
         hass,
         coordinator,
         async_add_entities,
-        items_fn=lambda data: data.instances.values(),
+        items_fn=lambda data: (
+            instance
+            for instance in data.instances.values()
+            if instance_selected(entry, instance)
+        ),
         key_fn=lambda instance: instance.key,
         factory=lambda instance: [
             IncusInstanceBinarySensor(coordinator, entry, instance, description)

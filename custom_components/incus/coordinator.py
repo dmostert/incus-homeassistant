@@ -27,10 +27,8 @@ from .const import (
     DOMAIN,
 )
 from .incus_client import (
-    IncusAPIError,
     IncusAuthError,
     IncusClient,
-    IncusConnectionError,
     IncusError,
 )
 
@@ -63,6 +61,7 @@ class InstanceData:
     pid: int
     disk_usage: int
     disk_total: int
+    disk_percent: float | None
     disk_read_bytes: int
     disk_written_bytes: int
     network_rx_bytes: int
@@ -70,6 +69,9 @@ class InstanceData:
     ip_address: str | None
     started_at: str | None
     uptime: int | None
+    cpu_cores: float | None
+    autostart: bool
+    os_info: dict[str, str]
 
     @property
     def is_active(self) -> bool:
@@ -107,6 +109,64 @@ class PoolData:
     inodes_used: int
     inodes_total: int
     volume_count: int
+    source: str
+    description: str
+
+
+@dataclass(slots=True)
+class ServerResources:
+    """Static hardware and load information reported by /1.0/resources."""
+
+    cpu_model: str
+    cpu_architecture: str
+    cpu_sockets: int
+    cpu_cores: int
+    cpu_threads: int
+    memory_total: int
+    memory_used: int
+    memory_free: int
+    memory_percent: float | None
+    load_1m: float | None
+    load_5m: float | None
+    load_10m: float | None
+    processes: int
+    network_cards: int
+    gpu_count: int
+    storage_disks: int
+    usb_devices: int
+    system_vendor: str
+    system_model: str
+    system_serial: str
+    system_uuid: str
+    system_type: str
+
+
+@dataclass(slots=True)
+class OperationData:
+    """Normalised information about a single Incus operation."""
+
+    id: str
+    description: str
+    status: str
+    status_code: int
+    operation_class: str
+    created_at: str | None
+    updated_at: str | None
+    duration: float | None
+    error: str
+    resources: dict[str, list[str]]
+    location: str
+    progress: float | None
+
+
+@dataclass(slots=True)
+class OperationsData:
+    """Summary of all operations known to the Incus server."""
+
+    last: OperationData | None
+    running: int
+    failed: int
+    total: int
 
 
 @dataclass(slots=True)
@@ -136,6 +196,8 @@ class IncusData:
     instances: dict[str, InstanceData]
     volumes: dict[str, VolumeData]
     pools: dict[str, PoolData]
+    resources: ServerResources | None = None
+    operations: OperationsData | None = None
 
 
 _SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kKmMgGtTpPeE]?i?[bB]?)\s*$")
@@ -203,6 +265,61 @@ def _percent(used: int, total: int) -> float | None:
     return round(used / total * 100, 2)
 
 
+def _float(value: Any) -> float | None:
+    """Best effort conversion to float, keeping None for missing values."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_bool(value: Any) -> bool:
+    """Interpret the boolean-like strings used in Incus configuration."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return False
+
+
+def _parse_cpu_cores(value: Any) -> float | None:
+    """Parse an Incus ``limits.cpu`` value (for example ``4`` or ``0-3``)."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        if "-" in text or "," in text:
+            total = 0
+            for part in text.split(","):
+                part = part.strip()
+                if not part:
+                    continue
+                if "-" in part:
+                    start, end = part.split("-", 1)
+                    first, last = int(start), int(end)
+                    if last < first:
+                        return None
+                    total += last - first + 1
+                else:
+                    int(part)
+                    total += 1
+            return float(total) if total > 0 else None
+        number = float(text)
+        return number if number > 0 else None
+    except ValueError:
+        return None
+
+
 def _parse_instance(
     raw: dict[str, Any], pool_totals: dict[str, int] | None = None
 ) -> InstanceData:
@@ -250,6 +367,21 @@ def _parse_instance(
     memory_total = _int(memory.get("total"))
     if not memory_total:
         memory_total = _parse_size(config.get("limits.memory")) or 0
+    cpu_allocated_ns = _int(cpu.get("allocated_time"))
+    cpu_cores = _parse_cpu_cores(config.get("limits.cpu"))
+    if cpu_cores is None and cpu_allocated_ns > 0:
+        cpu_cores = round(cpu_allocated_ns / 1_000_000_000, 2)
+    autostart = _parse_bool(config.get("boot.autostart"))
+    os_raw = state.get("os_info") or {}
+    os_info = (
+        {
+            str(key): str(value)
+            for key, value in os_raw.items()
+            if value not in (None, "")
+        }
+        if isinstance(os_raw, dict)
+        else {}
+    )
 
     status = state.get("status") or raw.get("status") or "Unknown"
     started_at = state.get("started_at")
@@ -271,7 +403,7 @@ def _parse_instance(
         created_at=raw.get("created_at"),
         last_used_at=raw.get("last_used_at"),
         cpu_usage_ns=_int(cpu.get("usage")),
-        cpu_allocated_ns=_int(cpu.get("allocated_time")),
+        cpu_allocated_ns=cpu_allocated_ns,
         cpu_percent=None,
         memory_usage=memory_usage,
         memory_peak=_int(memory.get("usage_peak")),
@@ -282,6 +414,7 @@ def _parse_instance(
         pid=_int(state.get("pid")),
         disk_usage=disk_usage,
         disk_total=disk_total,
+        disk_percent=_percent(disk_usage, disk_total),
         disk_read_bytes=disk_read,
         disk_written_bytes=disk_written,
         network_rx_bytes=network_rx,
@@ -289,6 +422,9 @@ def _parse_instance(
         ip_address=ip_address,
         started_at=started_at,
         uptime=uptime,
+        cpu_cores=cpu_cores,
+        autostart=autostart,
+        os_info=os_info,
     )
 
 
@@ -317,6 +453,7 @@ def _parse_pool(
 ) -> PoolData:
     space: dict[str, Any] = resources.get("space") or {}
     inodes: dict[str, Any] = resources.get("inodes") or {}
+    config: dict[str, Any] = raw.get("config") or {}
     used = _int(space.get("used"))
     total = _int(space.get("total"))
     return PoolData(
@@ -330,6 +467,137 @@ def _parse_pool(
         inodes_used=_int(inodes.get("used")),
         inodes_total=_int(inodes.get("total")),
         volume_count=volume_count,
+        source=str(config.get("source") or config.get("path") or ""),
+        description=str(raw.get("description") or ""),
+    )
+
+
+def _parse_resources(raw: dict[str, Any]) -> ServerResources:
+    cpu: dict[str, Any] = raw.get("cpu") or {}
+    sockets = [s for s in (cpu.get("sockets") or []) if isinstance(s, dict)]
+    cores = 0
+    threads = 0
+    model = ""
+    for socket in sockets:
+        socket_cores = socket.get("cores") or []
+        cores += len(socket_cores)
+        for core in socket_cores:
+            if isinstance(core, dict):
+                threads += len(core.get("threads") or [])
+        if not model:
+            model = str(socket.get("name") or "")
+
+    memory: dict[str, Any] = raw.get("memory") or {}
+    memory_total = _int(memory.get("total"))
+    memory_used = _int(memory.get("used"))
+    memory_free = max(0, memory_total - memory_used)
+
+    load: dict[str, Any] = raw.get("load") or {}
+    storage: dict[str, Any] = raw.get("storage") or {}
+    network: dict[str, Any] = raw.get("network") or {}
+    gpu: dict[str, Any] = raw.get("gpu") or {}
+    usb: dict[str, Any] = raw.get("usb") or {}
+    system: dict[str, Any] = raw.get("system") or {}
+
+    return ServerResources(
+        cpu_model=model,
+        cpu_architecture=str(cpu.get("architecture") or ""),
+        cpu_sockets=len(sockets),
+        cpu_cores=cores,
+        cpu_threads=_int(cpu.get("total")) or threads,
+        memory_total=memory_total,
+        memory_used=memory_used,
+        memory_free=memory_free,
+        memory_percent=_percent(memory_used, memory_total),
+        load_1m=_float(load.get("average1min")),
+        load_5m=_float(load.get("average5min")),
+        load_10m=_float(load.get("average10min")),
+        processes=_int(load.get("processes")),
+        network_cards=len(network.get("cards") or []),
+        gpu_count=len(gpu.get("cards") or []),
+        storage_disks=len(storage.get("disks") or []),
+        usb_devices=len(usb.get("devices") or []) or _int(usb.get("total")),
+        system_vendor=str(system.get("vendor") or ""),
+        system_model=str(system.get("product") or ""),
+        system_serial=str(system.get("serial") or ""),
+        system_uuid=str(system.get("uuid") or ""),
+        system_type=str(system.get("type") or ""),
+    )
+
+
+def _parse_operation(raw: dict[str, Any]) -> OperationData:
+    metadata: dict[str, Any] = raw.get("metadata") or {}
+    progress = metadata.get("progress") if isinstance(metadata, dict) else None
+    progress_value = _float(progress)
+
+    created_raw = raw.get("created_at")
+    updated_raw = raw.get("updated_at")
+    duration: float | None = None
+    created = dt_util.parse_datetime(str(created_raw)) if created_raw else None
+    updated = dt_util.parse_datetime(str(updated_raw)) if updated_raw else None
+    if created is not None:
+        end = updated or dt_util.utcnow()
+        try:
+            duration = max(0.0, (end - created).total_seconds())
+        except TypeError:
+            duration = None
+
+    resources_raw = raw.get("resources") or {}
+    resources = (
+        {
+            str(key): [str(item) for item in value]
+            for key, value in resources_raw.items()
+        }
+        if isinstance(resources_raw, dict)
+        else {}
+    )
+    return OperationData(
+        id=str(raw.get("id") or ""),
+        description=str(raw.get("description") or ""),
+        status=str(raw.get("status") or ""),
+        status_code=_int(raw.get("status_code")),
+        operation_class=str(raw.get("class") or ""),
+        created_at=str(created_raw) if created_raw else None,
+        updated_at=str(updated_raw) if updated_raw else None,
+        duration=duration,
+        error=str(raw.get("err") or ""),
+        resources=resources,
+        location=str(raw.get("location") or ""),
+        progress=progress_value,
+    )
+
+
+def _parse_operations(raw: Any) -> OperationsData:
+    entries: list[dict[str, Any]] = []
+    if isinstance(raw, dict):
+        for status, operations in raw.items():
+            if not isinstance(operations, list):
+                continue
+            for operation in operations:
+                if isinstance(operation, dict):
+                    entries.append(
+                        {**operation, "status": operation.get("status") or status}
+                    )
+    elif isinstance(raw, list):
+        entries.extend(item for item in raw if isinstance(item, dict))
+
+    operations = [_parse_operation(entry) for entry in entries]
+    operations.sort(key=lambda op: (op.updated_at or op.created_at or "", op.id))
+    running = sum(
+        1
+        for op in operations
+        if op.status.lower() in ("running", "pending", "cancelling")
+    )
+    failed = sum(
+        1
+        for op in operations
+        if op.status.lower() in ("failure", "failed", "error") or op.error
+    )
+    return OperationsData(
+        last=operations[-1] if operations else None,
+        running=running,
+        failed=failed,
+        total=len(operations),
     )
 
 
@@ -400,41 +668,117 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
     # Data collection
     # ------------------------------------------------------------------
     async def _async_update_data(self) -> IncusData:
-        """Fetch the latest data from the Incus server."""
+        """Fetch the latest data from the Incus server.
+
+        Sections are refreshed independently: a failure in one area keeps the
+        previous valid data for that area while unrelated sections continue to
+        update (partial-failure resilience).
+        """
+        previous = self.data
+
+        # Server -------------------------------------------------------
         try:
-            server_raw = await self.client.async_get_server()
-            instances_raw = await self.client.async_get_instances(
-                all_projects=self.all_projects
+            server = _parse_server(await self.client.async_get_server())
+        except IncusAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except IncusError as err:
+            if previous is None:
+                raise UpdateFailed(str(err)) from err
+            _LOGGER.warning("Using cached server data: %s", err)
+            server = previous.server
+
+        # Resources (optional; older servers may not expose the extension) --
+        resources = previous.resources if previous is not None else None
+        try:
+            resources = _parse_resources(await self.client.async_get_resources())
+        except IncusAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except IncusError as err:
+            _LOGGER.debug("Unable to read server resources: %s", err)
+
+        # Operations (optional) ---------------------------------------
+        operations = previous.operations if previous is not None else None
+        try:
+            operations = _parse_operations(
+                await self.client.async_get_operations(all_projects=self.all_projects)
             )
+        except IncusAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except IncusError as err:
+            _LOGGER.debug("Unable to read server operations: %s", err)
+
+        # Storage ------------------------------------------------------
+        pools: dict[str, PoolData] = previous.pools if previous is not None else {}
+        volumes: dict[str, VolumeData] = (
+            previous.volumes if previous is not None else {}
+        )
+        try:
             pools_raw = await self.client.async_get_storage_pools()
         except IncusAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
-        except IncusConnectionError as err:
-            raise UpdateFailed(str(err)) from err
-        except IncusAPIError as err:
-            raise UpdateFailed(f"Incus API error: {err}") from err
-
-        server = _parse_server(server_raw)
-
-        # Storage ------------------------------------------------------
-        pools: dict[str, PoolData] = {}
-        volumes: dict[str, VolumeData] = {}
-        pool_results = await asyncio.gather(
-            *(self._async_collect_pool(raw) for raw in pools_raw),
-            return_exceptions=True,
-        )
-        for result in pool_results:
-            if isinstance(result, Exception):
-                _LOGGER.debug("Error collecting storage pool data: %s", result)
-                continue
-            pool, pool_volumes = result
-            pools[pool.name] = pool
-            for volume in pool_volumes:
-                volumes[volume.key] = volume
+        except IncusError as err:
+            _LOGGER.warning("Using cached storage data: %s", err)
+        else:
+            new_pools: dict[str, PoolData] = {}
+            new_volumes: dict[str, VolumeData] = {}
+            pool_results = await asyncio.gather(
+                *(self._async_collect_pool(raw) for raw in pools_raw),
+                return_exceptions=True,
+            )
+            for raw, result in zip(pools_raw, pool_results, strict=True):
+                if isinstance(result, Exception):
+                    _LOGGER.warning(
+                        "Error collecting storage pool %s: %s",
+                        raw.get("name", ""),
+                        result,
+                    )
+                    pool_name = raw.get("name", "")
+                    if previous is not None and pool_name in previous.pools:
+                        new_pools[pool_name] = previous.pools[pool_name]
+                        for volume in previous.volumes.values():
+                            if volume.pool == pool_name:
+                                new_volumes[volume.key] = volume
+                    continue
+                pool, pool_volumes = result
+                new_pools[pool.name] = pool
+                for volume in pool_volumes:
+                    new_volumes[volume.key] = volume
+            pools, volumes = new_pools, new_volumes
 
         pool_totals = {name: pool.total for name, pool in pools.items()}
 
         # Instances ----------------------------------------------------
+        instances: dict[str, InstanceData] = (
+            previous.instances if previous is not None else {}
+        )
+        try:
+            instances_raw = await self.client.async_get_instances(
+                all_projects=self.all_projects
+            )
+        except IncusAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except IncusError as err:
+            if previous is None:
+                raise UpdateFailed(str(err)) from err
+            _LOGGER.warning("Using cached instance data: %s", err)
+        else:
+            instances = await self._async_build_instances(instances_raw, pool_totals)
+
+        return IncusData(
+            server=server,
+            instances=instances,
+            volumes=volumes,
+            pools=pools,
+            resources=resources,
+            operations=operations,
+        )
+
+    async def _async_build_instances(
+        self,
+        instances_raw: list[dict[str, Any]],
+        pool_totals: dict[str, int],
+    ) -> dict[str, InstanceData]:
+        """Fetch/parse instance state and update rolling samples."""
         now = time.monotonic()
         instances: dict[str, InstanceData] = {}
         for raw in instances_raw:
@@ -459,13 +803,7 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
             self._cpu_samples.pop(key, None)
         for key in set(self._memory_peaks) - set(instances):
             self._memory_peaks.pop(key, None)
-
-        return IncusData(
-            server=server,
-            instances=instances,
-            volumes=volumes,
-            pools=pools,
-        )
+        return instances
 
     async def _async_collect_pool(
         self, raw: dict[str, Any]

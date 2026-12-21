@@ -80,10 +80,22 @@ INSTANCE_RAW: dict[str, Any] = {
                 ],
             }
         },
+        "os_info": {
+            "os": "Debian GNU/Linux",
+            "os_version": "12",
+            "kernel_version": "6.1.0",
+            "hostname": "web",
+        },
     },
 }
 
-POOL_RAW: dict[str, Any] = {"name": "local", "driver": "zfs", "status": "Created"}
+POOL_RAW: dict[str, Any] = {
+    "name": "local",
+    "driver": "zfs",
+    "status": "Created",
+    "description": "Local storage",
+    "config": {"source": "/var/lib/incus/storage-pools/local"},
+}
 
 POOL_RESOURCES_RAW: dict[str, Any] = {
     "space": {"used": 30_000_000_000, "total": 100_000_000_000},
@@ -97,6 +109,73 @@ VOLUME_RAW: dict[str, Any] = {
     "project": "default",
     "used_by": ["/1.0/instances/web"],
     "state": {"usage": {"used": 25_000_000, "total": 100_000_000}},
+}
+
+RESOURCES_RAW: dict[str, Any] = {
+    "cpu": {
+        "architecture": "x86_64",
+        "total": 4,
+        "sockets": [
+            {
+                "name": "Test CPU",
+                "cores": [
+                    {"threads": [{"id": 0}, {"id": 1}]},
+                    {"threads": [{"id": 2}, {"id": 3}]},
+                ],
+            }
+        ],
+    },
+    "memory": {"total": 16_000_000_000, "used": 6_000_000_000},
+    "load": {
+        "average1min": 0.5,
+        "average5min": 0.4,
+        "average10min": 0.3,
+        "processes": 123,
+    },
+    "network": {"cards": [{"id": "eth0"}]},
+    "gpu": {"cards": []},
+    "storage": {"disks": [{}, {}]},
+    "usb": {"devices": [], "total": 0},
+    "system": {
+        "vendor": "TestVendor",
+        "product": "TestModel",
+        "serial": "SER123",
+        "uuid": "uuid-123",
+        "type": "physical",
+    },
+}
+
+OPERATIONS_RAW: dict[str, Any] = {
+    "success": [
+        {
+            "id": "op-1",
+            "description": "Starting instance",
+            "status": "Success",
+            "status_code": 200,
+            "class": "task",
+            "created_at": "2024-01-01T00:00:00+00:00",
+            "updated_at": "2024-01-01T00:00:05+00:00",
+            "resources": {"instances": ["/1.0/instances/web"]},
+            "metadata": {},
+            "err": "",
+            "location": "none",
+        }
+    ],
+    "failure": [
+        {
+            "id": "op-2",
+            "description": "Stopping instance",
+            "status": "Failure",
+            "status_code": 400,
+            "class": "task",
+            "created_at": "2024-01-01T00:01:00+00:00",
+            "updated_at": "2024-01-01T00:01:02+00:00",
+            "resources": {},
+            "metadata": {"progress": 50},
+            "err": "boom",
+            "location": "none",
+        }
+    ],
 }
 
 
@@ -123,10 +202,15 @@ class FakeIncusClient:
         self.pools_raw = [deepcopy(POOL_RAW)]
         self.pool_resources_raw = {"local": deepcopy(POOL_RESOURCES_RAW)}
         self.pool_volumes_raw = {"local": [deepcopy(VOLUME_RAW)]}
+        self.resources_raw = deepcopy(RESOURCES_RAW)
+        self.operations_raw = deepcopy(OPERATIONS_RAW)
 
         self.connect_error: Exception | None = None
         self.server_error: Exception | None = None
         self.instances_error: Exception | None = None
+        self.pools_error: Exception | None = None
+        self.resources_error: Exception | None = None
+        self.operations_error: Exception | None = None
         self.action_error: Exception | None = None
 
     async def async_connect(self) -> None:
@@ -152,6 +236,20 @@ class FakeIncusClient:
             raise self.instances_error
         return self.instances_raw
 
+    async def async_get_resources(self) -> dict[str, Any]:
+        self.calls.append("async_get_resources")
+        if self.resources_error is not None:
+            raise self.resources_error
+        return self.resources_raw
+
+    async def async_get_operations(
+        self, *, all_projects: bool = False
+    ) -> dict[str, Any]:
+        self.calls.append("async_get_operations")
+        if self.operations_error is not None:
+            raise self.operations_error
+        return self.operations_raw
+
     async def async_get_instance_state(
         self, name: str, *, project: str | None = None
     ) -> dict[str, Any]:
@@ -163,6 +261,8 @@ class FakeIncusClient:
 
     async def async_get_storage_pools(self) -> list[dict[str, Any]]:
         self.calls.append("async_get_storage_pools")
+        if self.pools_error is not None:
+            raise self.pools_error
         return self.pools_raw
 
     async def async_get_storage_pool_resources(self, pool: str) -> dict[str, Any]:

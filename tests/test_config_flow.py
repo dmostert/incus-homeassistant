@@ -213,3 +213,50 @@ async def test_options_flow(
     assert setup_entry.options[CONF_ALL_PROJECTS] is True
     assert setup_entry.options[CONF_ENABLE_VOLUME_SENSORS] is False
     assert setup_entry.state is ConfigEntryState.LOADED
+
+
+async def test_options_flow_new_selection_and_toggles(
+    hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry
+) -> None:
+    """Selection and feature toggles are saved by the options flow."""
+    from custom_components.incus.const import (
+        CONF_ENABLE_CONTROLS,
+        CONF_ENABLE_DIAGNOSTIC_SENSORS,
+        CONF_ENABLE_HARDWARE_SENSORS,
+        CONF_SELECTED_INSTANCES,
+        CONF_SELECTED_POOLS,
+        CONF_SELECTED_PROJECTS,
+        CONF_SELECTED_VOLUMES,
+    )
+
+    result = await hass.config_entries.options.async_init(setup_entry.entry_id)
+    assert result["type"] == "form"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_UPDATE_INTERVAL: 30,
+            CONF_ALL_PROJECTS: False,
+            CONF_ENABLE_INSTANCE_SENSORS: True,
+            CONF_SELECTED_INSTANCES: ["default/web"],
+            CONF_SELECTED_PROJECTS: ["default"],
+            CONF_ENABLE_VOLUME_SENSORS: True,
+            CONF_ENABLE_POOL_SENSORS: True,
+            CONF_SELECTED_POOLS: ["local"],
+            CONF_SELECTED_VOLUMES: ["local/data"],
+            CONF_ENABLE_PERFORMANCE_SENSORS: True,
+            CONF_ENABLE_DIAGNOSTIC_SENSORS: False,
+            CONF_ENABLE_HARDWARE_SENSORS: False,
+            CONF_ENABLE_CONTROLS: False,
+        },
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+
+    assert setup_entry.options[CONF_SELECTED_INSTANCES] == ["default/web"]
+    assert setup_entry.options[CONF_SELECTED_PROJECTS] == ["default"]
+    assert setup_entry.options[CONF_SELECTED_POOLS] == ["local"]
+    assert setup_entry.options[CONF_SELECTED_VOLUMES] == ["local/data"]
+    assert setup_entry.options[CONF_ENABLE_DIAGNOSTIC_SENSORS] is False
+    assert setup_entry.options[CONF_ENABLE_HARDWARE_SENSORS] is False
+    assert setup_entry.options[CONF_ENABLE_CONTROLS] is False

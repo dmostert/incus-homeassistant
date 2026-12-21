@@ -27,6 +27,8 @@ from .const import (
     PLATFORMS,
 )
 from .coordinator import IncusCoordinator
+from .dashboard.frontend import async_setup_dashboard_frontend
+from .dashboard.websocket import async_register_dashboard_websocket
 from .incus_client import (
     IncusAuthError,
     IncusClient,
@@ -38,6 +40,18 @@ from .services import async_setup_services, async_unload_services
 _LOGGER = logging.getLogger(__name__)
 
 __all__ = ["DOMAIN", "PLATFORMS", "async_setup_entry", "async_unload_entry"]
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register global dashboard endpoints while entries load lazily."""
+    async_register_dashboard_websocket(hass)
+    try:
+        await async_setup_dashboard_frontend(hass)
+    except Exception:  # pragma: no cover - depends on HA startup order
+        _LOGGER.exception(
+            "Could not serve the Incus dashboard strategy; integration continues"
+        )
+    return True
 
 
 def build_connection_params(entry: ConfigEntry) -> IncusConnectionParams:

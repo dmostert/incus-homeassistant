@@ -11,12 +11,22 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    ACTION_FREEZE,
     ACTION_RESTART,
     ACTION_START,
     ACTION_STOP,
+    ACTION_UNFREEZE,
+    CONF_ENABLE_CONTROLS,
+    STATUS_FROZEN,
+    STATUS_RUNNING,
 )
 from .coordinator import IncusCoordinator, InstanceData
-from .entity import EntityDiscoverer, IncusBaseEntity, IncusInstanceEntity
+from .entity import (
+    EntityDiscoverer,
+    IncusBaseEntity,
+    IncusInstanceEntity,
+    instance_selected,
+)
 from .incus_client import IncusError
 
 
@@ -25,6 +35,7 @@ class IncusButtonDescription(ButtonEntityDescription):
     """Description of an instance action button."""
 
     action: str
+    force: bool = False
 
 
 INSTANCE_BUTTONS: tuple[IncusButtonDescription, ...] = (
@@ -35,16 +46,35 @@ INSTANCE_BUTTONS: tuple[IncusButtonDescription, ...] = (
         action=ACTION_START,
     ),
     IncusButtonDescription(
+        key="shutdown",
+        name="Shutdown",
+        icon="mdi:power-standby",
+        action=ACTION_STOP,
+    ),
+    IncusButtonDescription(
         key="stop",
         name="Stop",
         icon="mdi:stop",
         action=ACTION_STOP,
+        force=True,
     ),
     IncusButtonDescription(
         key="restart",
         name="Restart",
         icon="mdi:restart",
         action=ACTION_RESTART,
+    ),
+    IncusButtonDescription(
+        key="freeze",
+        name="Freeze",
+        icon="mdi:snowflake",
+        action=ACTION_FREEZE,
+    ),
+    IncusButtonDescription(
+        key="unfreeze",
+        name="Unfreeze",
+        icon="mdi:play-circle-outline",
+        action=ACTION_UNFREEZE,
     ),
 )
 
@@ -77,6 +107,10 @@ class IncusInstanceButton(IncusInstanceEntity, ButtonEntity):
         action = self.entity_description.action
         if action == ACTION_START:
             return not instance.is_active
+        if action == ACTION_UNFREEZE:
+            return instance.status == STATUS_FROZEN
+        if action == ACTION_FREEZE:
+            return instance.status == STATUS_RUNNING
         if action in (ACTION_STOP, ACTION_RESTART):
             return instance.is_active
         return True
@@ -93,6 +127,7 @@ class IncusInstanceButton(IncusInstanceEntity, ButtonEntity):
                 instance.name,
                 action,
                 project=instance.project,
+                force=self.entity_description.force,
                 timeout=60,
             )
         except IncusError as err:
@@ -130,18 +165,23 @@ async def async_setup_entry(
     """Set up the Incus buttons."""
     coordinator: IncusCoordinator = entry.runtime_data
 
-    discoverer = EntityDiscoverer(
-        hass,
-        coordinator,
-        async_add_entities,
-        items_fn=lambda data: data.instances.values(),
-        key_fn=lambda instance: instance.key,
-        factory=lambda instance: [
-            IncusInstanceButton(coordinator, entry, instance, description)
-            for description in INSTANCE_BUTTONS
-        ],
-    )
-    discoverer()
-    entry.async_on_unload(coordinator.async_add_listener(discoverer))
+    if entry.options.get(CONF_ENABLE_CONTROLS, True):
+        discoverer = EntityDiscoverer(
+            hass,
+            coordinator,
+            async_add_entities,
+            items_fn=lambda data: (
+                instance
+                for instance in data.instances.values()
+                if instance_selected(entry, instance)
+            ),
+            key_fn=lambda instance: instance.key,
+            factory=lambda instance: [
+                IncusInstanceButton(coordinator, entry, instance, description)
+                for description in INSTANCE_BUTTONS
+            ],
+        )
+        discoverer()
+        entry.async_on_unload(coordinator.async_add_listener(discoverer))
 
     async_add_entities([IncusRefreshButton(coordinator, entry)])

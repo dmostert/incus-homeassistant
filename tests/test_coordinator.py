@@ -192,6 +192,37 @@ async def test_setup_fails_on_auth_error(
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
 
 
+async def test_partial_failure_keeps_previous_sections(
+    hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry: MockConfigEntry
+) -> None:
+    """A failing section preserves its previous data while others refresh."""
+    coordinator = setup_entry.runtime_data
+    assert set(coordinator.data.pools) == {"local"}
+    old_pool_used = coordinator.data.pools["local"].used
+
+    fake_client.server_raw["environment"]["server_version"] = "6.0.2"
+    fake_client.instances_raw = [deepcopy(INSTANCE_RAW), instance("db")]
+    fake_client.pools_error = IncusConnectionError("pools down")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    data = coordinator.data
+    assert data.server.version == "6.0.2"
+    assert set(data.instances) == {"default/web", "default/db"}
+    assert set(data.pools) == {"local"}
+    assert data.pools["local"].used == old_pool_used
+
+    fake_client.server_raw["environment"]["server_version"] = "6.0.3"
+    fake_client.instances_error = IncusConnectionError("instances down")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    data = coordinator.data
+    assert data.server.version == "6.0.3"
+    assert set(data.instances) == {"default/web", "default/db"}
+    assert set(data.pools) == {"local"}
+
+
 async def test_missing_instance_metrics_use_fallbacks(
     hass: HomeAssistant, fake_client: FakeIncusClient, config_entry: MockConfigEntry
 ) -> None:

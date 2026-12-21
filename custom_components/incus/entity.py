@@ -12,7 +12,14 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, MANUFACTURER
+from .const import (
+    CONF_SELECTED_INSTANCES,
+    CONF_SELECTED_POOLS,
+    CONF_SELECTED_PROJECTS,
+    CONF_SELECTED_VOLUMES,
+    DOMAIN,
+    MANUFACTURER,
+)
 from .coordinator import (
     IncusCoordinator,
     IncusData,
@@ -148,6 +155,30 @@ class IncusPoolEntity(IncusBaseEntity):
     def available(self) -> bool:
         """Return whether the pool still exists and the poll succeeded."""
         return super().available and self.pool is not None
+
+
+def instance_selected(entry: ConfigEntry, instance: InstanceData) -> bool:
+    """Return whether an instance is included by the selection options."""
+    selected = set(entry.options.get(CONF_SELECTED_INSTANCES) or [])
+    if selected and instance.key not in selected:
+        return False
+    projects = set(entry.options.get(CONF_SELECTED_PROJECTS) or [])
+    return not projects or instance.project in projects
+
+
+def pool_selected(entry: ConfigEntry, pool: PoolData) -> bool:
+    """Return whether a storage pool is included by the selection options."""
+    selected = set(entry.options.get(CONF_SELECTED_POOLS) or [])
+    return not selected or pool.name in selected
+
+
+def volume_selected(entry: ConfigEntry, volume: VolumeData) -> bool:
+    """Return whether a storage volume is included by the selection options."""
+    selected = set(entry.options.get(CONF_SELECTED_VOLUMES) or [])
+    if selected and volume.key not in selected:
+        return False
+    pools = set(entry.options.get(CONF_SELECTED_POOLS) or [])
+    return not pools or volume.pool in pools
 
 
 class EntityDiscoverer[T]:

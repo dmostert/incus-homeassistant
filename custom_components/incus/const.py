@@ -43,6 +43,13 @@ CONF_ENABLE_INSTANCE_SENSORS: Final = "enable_instance_sensors"
 CONF_ENABLE_VOLUME_SENSORS: Final = "enable_volume_sensors"
 CONF_ENABLE_POOL_SENSORS: Final = "enable_pool_sensors"
 CONF_ENABLE_PERFORMANCE_SENSORS: Final = "enable_performance_sensors"
+CONF_ENABLE_DIAGNOSTIC_SENSORS: Final = "enable_diagnostic_sensors"
+CONF_ENABLE_HARDWARE_SENSORS: Final = "enable_hardware_sensors"
+CONF_ENABLE_CONTROLS: Final = "enable_controls"
+CONF_SELECTED_INSTANCES: Final = "selected_instances"
+CONF_SELECTED_PROJECTS: Final = "selected_projects"
+CONF_SELECTED_POOLS: Final = "selected_pools"
+CONF_SELECTED_VOLUMES: Final = "selected_volumes"
 
 DEFAULT_PORT: Final = 8443
 DEFAULT_SOCKET_PATH: Final = "/var/lib/incus/unix.socket"

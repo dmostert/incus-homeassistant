@@ -53,15 +53,29 @@
           "update_interval": "Update interval (seconds)",
           "all_projects": "Include all projects",
           "enable_instance_sensors": "Instance sensors",
+          "selected_instances": "Selected instances",
+          "selected_projects": "Selected projects",
           "enable_volume_sensors": "Storage volume sensors",
           "enable_pool_sensors": "Storage pool sensors",
-          "enable_performance_sensors": "Performance sensors (CPU, memory, network, disk)"
+          "selected_pools": "Selected storage pools",
+          "selected_volumes": "Selected storage volumes",
+          "enable_performance_sensors": "Performance sensors (CPU, memory, network, disk)",
+          "enable_diagnostic_sensors": "Diagnostic sensors",
+          "enable_hardware_sensors": "Hardware and node sensors",
+          "enable_controls": "Control entities (switch and action buttons)"
         },
         "data_description": {
           "all_projects": "Discover instances and volumes from every Incus project, not just the default one.",
+          "selected_instances": "Limit entity creation to these instances. Leave empty to include all instances.",
+          "selected_projects": "Limit entity creation to instances in these projects. Leave empty to include all projects.",
           "enable_volume_sensors": "Create sensors for individual storage volumes. Disabled by default.",
           "enable_pool_sensors": "Create sensors for storage pools. Disabled by default.",
-          "enable_performance_sensors": "Disable to keep only status/capacity sensors and reduce polling load."
+          "selected_pools": "Limit storage pool sensors to these pools. Leave empty to include all pools.",
+          "selected_volumes": "Limit storage volume sensors to these volumes. Leave empty to include all volumes.",
+          "enable_performance_sensors": "Disable to keep only status/capacity sensors and reduce polling load.",
+          "enable_diagnostic_sensors": "Include diagnostic entities such as capacities and status details.",
+          "enable_hardware_sensors": "Include node hardware and load sensors from the Incus resources API.",
+          "enable_controls": "Expose instance power switches and action buttons. Services remain available."
         }
       }
     }

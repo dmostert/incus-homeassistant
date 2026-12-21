@@ -13,9 +13,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import ACTION_START, ACTION_STOP
+from .const import ACTION_START, ACTION_STOP, CONF_ENABLE_CONTROLS
 from .coordinator import IncusCoordinator, InstanceData
-from .entity import EntityDiscoverer, IncusInstanceEntity
+from .entity import EntityDiscoverer, IncusInstanceEntity, instance_selected
 from .incus_client import IncusError
 
 
@@ -75,12 +75,18 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Incus switches."""
     coordinator: IncusCoordinator = entry.runtime_data
+    if not entry.options.get(CONF_ENABLE_CONTROLS, True):
+        return
 
     discoverer = EntityDiscoverer(
         hass,
         coordinator,
         async_add_entities,
-        items_fn=lambda data: data.instances.values(),
+        items_fn=lambda data: (
+            instance
+            for instance in data.instances.values()
+            if instance_selected(entry, instance)
+        ),
         key_fn=lambda instance: instance.key,
         factory=lambda instance: [IncusInstanceSwitch(coordinator, entry, instance)],
     )

@@ -257,6 +257,21 @@ class IncusClient:
             )
         return metadata
 
+    async def async_get_resources(self) -> dict[str, Any]:
+        """Return the hardware resources reported by the Incus server."""
+        payload = await self._request("GET", "/resources")
+        return self._metadata(payload) or {}
+
+    async def async_get_operations(
+        self, *, all_projects: bool = False
+    ) -> dict[str, Any]:
+        """Return current/recent operations grouped by status."""
+        params: dict[str, Any] = {"recursion": "1"}
+        if all_projects:
+            params["all-projects"] = "true"
+        payload = await self._request("GET", "/operations", params=params)
+        return self._metadata(payload) or {}
+
     # ------------------------------------------------------------------
     # Instances
     # ------------------------------------------------------------------

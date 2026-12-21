@@ -26,12 +26,19 @@ from .const import (
     CONF_CLIENT_CERT,
     CONF_CLIENT_KEY,
     CONF_CONNECTION_TYPE,
+    CONF_ENABLE_CONTROLS,
+    CONF_ENABLE_DIAGNOSTIC_SENSORS,
+    CONF_ENABLE_HARDWARE_SENSORS,
     CONF_ENABLE_INSTANCE_SENSORS,
     CONF_ENABLE_PERFORMANCE_SENSORS,
     CONF_ENABLE_POOL_SENSORS,
     CONF_ENABLE_VOLUME_SENSORS,
     CONF_HOST,
     CONF_PORT,
+    CONF_SELECTED_INSTANCES,
+    CONF_SELECTED_POOLS,
+    CONF_SELECTED_PROJECTS,
+    CONF_SELECTED_VOLUMES,
     CONF_SOCKET_PATH,
     CONF_UPDATE_INTERVAL,
     CONF_VERIFY_SSL,
@@ -216,6 +223,34 @@ class IncusOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data=user_input)
 
         options = self.config_entry.options
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        data = getattr(coordinator, "data", None)
+        instances = data.instances if data is not None else {}
+        pools = data.pools if data is not None else {}
+        volumes = data.volumes if data is not None else {}
+
+        def _choices(values: dict[str, str], current: list[str]) -> dict[str, str]:
+            mapping = dict(values)
+            for item in current:
+                mapping.setdefault(item, item)
+            return mapping
+
+        current_instances = list(options.get(CONF_SELECTED_INSTANCES) or [])
+        current_projects = list(options.get(CONF_SELECTED_PROJECTS) or [])
+        current_pools = list(options.get(CONF_SELECTED_POOLS) or [])
+        current_volumes = list(options.get(CONF_SELECTED_VOLUMES) or [])
+
+        instance_choices = {
+            key: f"{instance.name} ({key})"
+            for key, instance in sorted(instances.items())
+        }
+        project_choices = {
+            project: project
+            for project in sorted({instance.project for instance in instances.values()})
+        }
+        pool_choices = {name: f"Storage pool {name}" for name in sorted(pools)}
+        volume_choices = {key: key for key in sorted(volumes)}
+
         schema = vol.Schema(
             {
                 vol.Optional(
@@ -234,6 +269,14 @@ class IncusOptionsFlow(OptionsFlow):
                     default=options.get(CONF_ENABLE_INSTANCE_SENSORS, True),
                 ): cv.boolean,
                 vol.Optional(
+                    CONF_SELECTED_INSTANCES,
+                    default=current_instances,
+                ): cv.multi_select(_choices(instance_choices, current_instances)),
+                vol.Optional(
+                    CONF_SELECTED_PROJECTS,
+                    default=current_projects,
+                ): cv.multi_select(_choices(project_choices, current_projects)),
+                vol.Optional(
                     CONF_ENABLE_VOLUME_SENSORS,
                     default=options.get(CONF_ENABLE_VOLUME_SENSORS, False),
                 ): cv.boolean,
@@ -242,8 +285,28 @@ class IncusOptionsFlow(OptionsFlow):
                     default=options.get(CONF_ENABLE_POOL_SENSORS, False),
                 ): cv.boolean,
                 vol.Optional(
+                    CONF_SELECTED_POOLS,
+                    default=current_pools,
+                ): cv.multi_select(_choices(pool_choices, current_pools)),
+                vol.Optional(
+                    CONF_SELECTED_VOLUMES,
+                    default=current_volumes,
+                ): cv.multi_select(_choices(volume_choices, current_volumes)),
+                vol.Optional(
                     CONF_ENABLE_PERFORMANCE_SENSORS,
                     default=options.get(CONF_ENABLE_PERFORMANCE_SENSORS, True),
+                ): cv.boolean,
+                vol.Optional(
+                    CONF_ENABLE_DIAGNOSTIC_SENSORS,
+                    default=options.get(CONF_ENABLE_DIAGNOSTIC_SENSORS, True),
+                ): cv.boolean,
+                vol.Optional(
+                    CONF_ENABLE_HARDWARE_SENSORS,
+                    default=options.get(CONF_ENABLE_HARDWARE_SENSORS, True),
+                ): cv.boolean,
+                vol.Optional(
+                    CONF_ENABLE_CONTROLS,
+                    default=options.get(CONF_ENABLE_CONTROLS, True),
                 ): cv.boolean,
             }
         )

@@ -82,20 +82,28 @@ For every instance the integration creates a device with:
 
 | Platform | Entities |
 | --- | --- |
-| `sensor` | Status, CPU usage, Memory usage / percent / total / peak, Swap usage, Processes, Disk usage / total / read / written, Network received / sent, Uptime, IP address, Instance type |
+| `sensor` | Status, CPU usage / cores (with cores, allocated time and per-core attributes), Memory usage / percent / total / peak, Swap usage, Processes, Disk usage / percent / total / read / written, Network received / sent, Uptime, IP address, Instance type |
 | `binary_sensor` | Running, Problem |
 | `switch` | Power (start/stop) |
-| `button` | Start, Stop, Restart |
+| `button` | Start, Shutdown, Stop, Restart, Freeze, Unfreeze |
+
+The status sensor also exposes project/location/description and guest OS details
+from the Incus guest agent, plus `onboot`, `expected_state` and
+`state_matches_onboot` derived from `boot.autostart`.
 
 Storage pools get a device with used/free/total space, usage percentage, inode
-counters and the number of volumes. Storage volumes get a device with used and
-total space, usage percentage and a "used by" counter. Both are **disabled by
-default** (they can create many entities on busy servers) and can be enabled in
-the integration options.
+counters, volume count, driver, status, source and description. Storage volumes
+get a device with used and total space, usage percentage, content/volume type,
+project and a "used by" counter (with the full used-by list as an attribute).
+Both are **disabled by default** (they can create many entities on busy servers)
+and can be enabled in the integration options.
 
 The server itself is exposed as a hub device with the running/total instance
 counts, optional volume and pool counts, server/API/kernel versions, storage
-driver and a **Refresh** button.
+driver, a **Refresh** button, node hardware/load sensors from the Incus
+resources API (CPU model/cores/threads, RAM, load averages, process count,
+network/GPU/disk inventory, system details), and recent operation sensors (last
+operation, status, duration, error/progress and running/failed counts).
 
 Performance sensors (CPU, memory, disk, network) can be disabled in the options
 to reduce polling load; only the status/capacity sensors remain.
@@ -108,10 +116,34 @@ Open the integration's **Configure** dialog to change:
 - **Include all projects** — discover instances and volumes from every Incus
   project instead of only the default one.
 - **Instance sensors** — toggle instance sensors.
+- **Selected instances / projects** — restrict entity creation to chosen
+  instances or projects. Leave empty to include everything.
 - **Storage volume / storage pool sensors** — opt-in sensors for the individual
   volumes and pools (disabled by default).
+- **Selected storage pools / volumes** — restrict storage entities to chosen
+  pools or volumes. Leave empty to include everything.
 - **Performance sensors** — enable or disable the CPU/memory/disk/network
   metrics.
+- **Diagnostic sensors** — toggle diagnostic entities such as capacities and
+  status details.
+- **Hardware and node sensors** — toggle the `/1.0/resources` hardware/load
+  sensors.
+- **Control entities** — expose or hide the instance power switch and action
+  buttons (services remain available).
+
+## Dashboard
+
+The integration can serve an optional dynamic dashboard strategy that builds
+views from the configured servers, instances and enabled storage entities (no
+dashboard storage is modified).
+
+The strategy module is served at `/incus_dashboard/incus-dashboard.js` and may
+already be loaded automatically as an extra frontend module. If not, add it
+under **Settings → Dashboards → Resources** as a **JavaScript module**, then
+add a dashboard using the **Incus** custom strategy (`custom:incus-dashboard`).
+Supported options: `show_controls` and `show_storage` (both boolean, default
+`true`). The strategy is read-only; if the frontend module fails to load, Incus
+monitoring continues normally.
 
 ## Services
 
