@@ -217,10 +217,41 @@ async def test_options_flow(
     assert setup_entry.state is ConfigEntryState.LOADED
 
 
+async def test_options_flow_selection_defaults_reflect_all(
+    hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry
+) -> None:
+    """With no explicit selection, all discovered items are shown selected."""
+    from custom_components.incus.const import (
+        CONF_SELECTED_INSTANCES,
+        CONF_SELECTED_POOLS,
+        CONF_SELECTED_PROJECTS,
+        CONF_SELECTED_VOLUMES,
+    )
+
+    result = await hass.config_entries.options.async_init(setup_entry.entry_id)
+    assert result["type"] == "form"
+    schema = result["data_schema"].schema
+
+    def _default(key: str):
+        for marker, _validator in schema.items():
+            marker_key = getattr(marker, "schema", marker)
+            if marker_key == key:
+                default = getattr(marker, "default", None)
+                return default() if callable(default) else default
+        raise AssertionError(f"missing schema field {key}")
+
+    assert _default(CONF_SELECTED_INSTANCES) == ["default/web"]
+    assert _default(CONF_SELECTED_PROJECTS) == ["default"]
+    assert _default(CONF_SELECTED_POOLS) == ["local"]
+    assert _default(CONF_SELECTED_VOLUMES) == ["local/data"]
+
+
 async def test_options_flow_new_selection_and_toggles(
     hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry
 ) -> None:
     """Selection and feature toggles are saved by the options flow."""
+    from copy import deepcopy
+
     from custom_components.incus.const import (
         CONF_ENABLE_CONTROLS,
         CONF_ENABLE_DIAGNOSTIC_SENSORS,
@@ -230,6 +261,14 @@ async def test_options_flow_new_selection_and_toggles(
         CONF_SELECTED_PROJECTS,
         CONF_SELECTED_VOLUMES,
     )
+
+    from .conftest import INSTANCE_RAW
+
+    db = deepcopy(INSTANCE_RAW)
+    db["name"] = "db"
+    fake_client.instances_raw = [deepcopy(INSTANCE_RAW), db]
+    await setup_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
 
     result = await hass.config_entries.options.async_init(setup_entry.entry_id)
     assert result["type"] == "form"
@@ -256,9 +295,21 @@ async def test_options_flow_new_selection_and_toggles(
     await hass.async_block_till_done()
 
     assert setup_entry.options[CONF_SELECTED_INSTANCES] == ["default/web"]
-    assert setup_entry.options[CONF_SELECTED_PROJECTS] == ["default"]
-    assert setup_entry.options[CONF_SELECTED_POOLS] == ["local"]
-    assert setup_entry.options[CONF_SELECTED_VOLUMES] == ["local/data"]
+    # Selecting everything normalizes to empty (meaning "all", including future).
+    assert setup_entry.options[CONF_SELECTED_PROJECTS] == []
+    assert setup_entry.options[CONF_SELECTED_POOLS] == []
+    assert setup_entry.options[CONF_SELECTED_VOLUMES] == []
     assert setup_entry.options[CONF_ENABLE_DIAGNOSTIC_SENSORS] is False
     assert setup_entry.options[CONF_ENABLE_HARDWARE_SENSORS] is False
     assert setup_entry.options[CONF_ENABLE_CONTROLS] is False
+
+    # Reopening shows the saved subset, not the full list.
+    result = await hass.config_entries.options.async_init(setup_entry.entry_id)
+    schema = result["data_schema"].schema
+    for marker, _validator in schema.items():
+        if getattr(marker, "schema", marker) == CONF_SELECTED_INSTANCES:
+            default = getattr(marker, "default", None)
+            assert (default() if callable(default) else default) == ["default/web"]
+            break
+    else:
+        raise AssertionError("missing selected instances field")

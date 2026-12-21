@@ -322,26 +322,12 @@ class IncusOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the integration options."""
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
         options = self.config_entry.options
         coordinator = getattr(self.config_entry, "runtime_data", None)
         data = getattr(coordinator, "data", None)
         instances = data.instances if data is not None else {}
         pools = data.pools if data is not None else {}
         volumes = data.volumes if data is not None else {}
-
-        def _choices(values: dict[str, str], current: list[str]) -> dict[str, str]:
-            mapping = dict(values)
-            for item in current:
-                mapping.setdefault(item, item)
-            return mapping
-
-        current_instances = list(options.get(CONF_SELECTED_INSTANCES) or [])
-        current_projects = list(options.get(CONF_SELECTED_PROJECTS) or [])
-        current_pools = list(options.get(CONF_SELECTED_POOLS) or [])
-        current_volumes = list(options.get(CONF_SELECTED_VOLUMES) or [])
 
         instance_choices = {
             key: f"{instance.name} ({key})"
@@ -353,6 +339,49 @@ class IncusOptionsFlow(OptionsFlow):
         }
         pool_choices = {name: f"Storage pool {name}" for name in sorted(pools)}
         volume_choices = {key: key for key in sorted(volumes)}
+
+        def _default_selection(
+            option_key: str,
+            choices: dict[str, str],
+            allowed: set[str] | None = None,
+        ) -> list[str]:
+            raw = options.get(option_key)
+            # Empty/unset means all items are enabled.
+            selected = set(raw) & set(choices) if raw else set(choices)
+            if allowed is not None:
+                selected &= allowed
+            return [key for key in choices if key in selected]
+
+        current_projects = _default_selection(CONF_SELECTED_PROJECTS, project_choices)
+        allowed_project_instances = {
+            key
+            for key, instance in instances.items()
+            if instance.project in set(current_projects)
+        }
+        current_instances = _default_selection(
+            CONF_SELECTED_INSTANCES,
+            instance_choices,
+            allowed=allowed_project_instances,
+        )
+        current_pools = _default_selection(CONF_SELECTED_POOLS, pool_choices)
+        current_volumes = _default_selection(CONF_SELECTED_VOLUMES, volume_choices)
+
+        selection_choices = (
+            (CONF_SELECTED_INSTANCES, instance_choices),
+            (CONF_SELECTED_PROJECTS, project_choices),
+            (CONF_SELECTED_POOLS, pool_choices),
+            (CONF_SELECTED_VOLUMES, volume_choices),
+        )
+
+        if user_input is not None:
+            normalized = dict(user_input)
+            for option_key, choices in selection_choices:
+                chosen = list(normalized.get(option_key) or [])
+                if choices and set(chosen) >= set(choices):
+                    # All items selected: store empty so future discoveries are
+                    # included automatically.
+                    normalized[option_key] = []
+            return self.async_create_entry(title="", data=normalized)
 
         schema = vol.Schema(
             {
@@ -374,11 +403,11 @@ class IncusOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_SELECTED_INSTANCES,
                     default=current_instances,
-                ): cv.multi_select(_choices(instance_choices, current_instances)),
+                ): cv.multi_select(instance_choices),
                 vol.Optional(
                     CONF_SELECTED_PROJECTS,
                     default=current_projects,
-                ): cv.multi_select(_choices(project_choices, current_projects)),
+                ): cv.multi_select(project_choices),
                 vol.Optional(
                     CONF_ENABLE_VOLUME_SENSORS,
                     default=options.get(CONF_ENABLE_VOLUME_SENSORS, False),
@@ -390,11 +419,11 @@ class IncusOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_SELECTED_POOLS,
                     default=current_pools,
-                ): cv.multi_select(_choices(pool_choices, current_pools)),
+                ): cv.multi_select(pool_choices),
                 vol.Optional(
                     CONF_SELECTED_VOLUMES,
                     default=current_volumes,
-                ): cv.multi_select(_choices(volume_choices, current_volumes)),
+                ): cv.multi_select(volume_choices),
                 vol.Optional(
                     CONF_ENABLE_PERFORMANCE_SENSORS,
                     default=options.get(CONF_ENABLE_PERFORMANCE_SENSORS, True),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.incus.const import (
@@ -353,3 +354,35 @@ async def test_instance_action_button(
     )
     await hass.async_block_till_done()
     assert ("web", "restart") in fake_client.actions
+
+
+async def test_changing_instance_selection_reloads_entities(
+    hass: HomeAssistant, fake_client: FakeIncusClient, make_entry
+) -> None:
+    """Changing selected instances updates the actual entities."""
+    from copy import deepcopy
+
+    from custom_components.incus.const import CONF_SELECTED_INSTANCES
+
+    from .conftest import INSTANCE_RAW
+
+    db = deepcopy(INSTANCE_RAW)
+    db["name"] = "db"
+    fake_client.instances_raw = [deepcopy(INSTANCE_RAW), db]
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.web_status") is not None
+    assert hass.states.get("sensor.db_status") is not None
+
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_SELECTED_INSTANCES: ["default/web"]}
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.web_status") is not None
+    assert hass.states.get("sensor.db_status") is None
+    registry = er.async_get(hass)
+    assert registry.async_get("sensor.db_status") is None

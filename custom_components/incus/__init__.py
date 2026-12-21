@@ -36,6 +36,7 @@ from .incus_client import (
     IncusError,
     describe_connection,
 )
+from .prune import async_prune_stale_entities
 from .services import async_setup_services, async_unload_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -123,6 +124,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.hub_device_id = device.id
 
     entry.runtime_data = coordinator
+    await async_prune_stale_entities(hass, entry, coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_setup_services(hass)

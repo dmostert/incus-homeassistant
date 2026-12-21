@@ -117,7 +117,8 @@ Open the integration's **Configure** dialog to change:
   project instead of only the default one.
 - **Instance sensors** — toggle instance sensors.
 - **Selected instances / projects** — restrict entity creation to chosen
-  instances or projects. Leave empty to include everything.
+  instances or projects. Leave empty to include everything; when no restriction
+  is saved, the options form shows all discovered items selected.
 - **Storage volume / storage pool sensors** — opt-in sensors for the individual
   volumes and pools (disabled by default).
 - **Selected storage pools / volumes** — restrict storage entities to chosen
