@@ -263,25 +263,27 @@ function renderModal(resource, hass, options) {
           </div>
           <button class="close-button" data-action="close-modal" aria-label="Close">×</button>
         </div>
-        <div class="modal-summary">
-          <span class="badge ${status.cls}">${esc(status.display)}</span>
-          <span>CPU: <strong>${esc(cpu)}</strong></span>
-          <span>RAM: <strong>${esc(ram)}</strong></span>
-        </div>
-        ${
-          controls.length
-            ? `<div class="modal-section">
-                 <div class="section-title">Controls</div>
-                 <div class="controls">${controls.map(entity => renderControl(entity, hass)).join("")}</div>
-               </div>`
-            : ""
-        }
-        <div class="modal-section">
-          <div class="section-title">Details</div>
-          <div class="details">
-            ${details.length ? details.map(entity => renderDetailRow(entity, hass)).join("") : '<div class="empty">No details</div>'}
+        <div class="modal-body">
+          <div class="modal-summary">
+            <span class="badge ${status.cls}">${esc(status.display)}</span>
+            <span>CPU: <strong>${esc(cpu)}</strong></span>
+            <span>RAM: <strong>${esc(ram)}</strong></span>
           </div>
-          <div class="hint">Select a detail to open Home Assistant more info.</div>
+          ${
+            controls.length
+              ? `<div class="modal-section">
+                   <div class="section-title">Controls</div>
+                   <div class="controls">${controls.map(entity => renderControl(entity, hass)).join("")}</div>
+                 </div>`
+              : ""
+          }
+          <div class="modal-section">
+            <div class="section-title">Details</div>
+            <div class="details">
+              ${details.length ? details.map(entity => renderDetailRow(entity, hass)).join("") : '<div class="empty">No details</div>'}
+            </div>
+            <div class="hint">Select a detail to open Home Assistant more info.</div>
+          </div>
         </div>
       </div>
     </div>`;
@@ -404,6 +406,26 @@ export class IncusDashboardCard extends HTMLElement {
     };
     this.shadowRoot.addEventListener("click", event => this._handleClick(event));
     this.shadowRoot.addEventListener("keydown", event => this._handleKeydown(event));
+    this.shadowRoot.addEventListener(
+      "wheel",
+      event => this._handleOutsideScroll(event),
+      { passive: false },
+    );
+    this.shadowRoot.addEventListener(
+      "touchmove",
+      event => this._handleOutsideScroll(event),
+      { passive: false },
+    );
+  }
+
+  _handleOutsideScroll(event) {
+    if (
+      this._selectedId &&
+      event.target instanceof Element &&
+      !event.target.closest(".modal-body")
+    ) {
+      event.preventDefault();
+    }
   }
 
   connectedCallback() {
@@ -637,16 +659,19 @@ const CARD_CSS = `
     justify-content: center;
     padding: 16px;
     background: rgba(0, 0, 0, 0.5);
+    overscroll-behavior: contain;
   }
   .modal {
     width: min(620px, 100%);
     max-height: min(85vh, 760px);
-    overflow: auto;
+    max-height: min(85dvh, 760px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--card-background-color, var(--primary-background-color, #fff));
     color: var(--primary-text-color, #212121);
     border-radius: 14px;
     box-shadow: 0 12px 40px rgba(0,0,0,0.35);
-    padding: 16px;
     box-sizing: border-box;
   }
   .modal-header {
@@ -654,7 +679,32 @@ const CARD_CSS = `
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
-    margin-bottom: 12px;
+    flex: 0 0 auto;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid var(--divider-color, rgba(127,127,127,0.25));
+  }
+  .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 12px 16px 16px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--secondary-text-color, rgba(127,127,127,0.45)) transparent;
+  }
+  .modal-body::-webkit-scrollbar { width: 8px; }
+  .modal-body::-webkit-scrollbar-track { background: transparent; }
+  .modal-body::-webkit-scrollbar-thumb {
+    background-color: var(--secondary-text-color, rgba(127,127,127,0.45));
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  .modal-body::-webkit-scrollbar-thumb:hover {
+    background-color: var(--primary-text-color, rgba(127,127,127,0.65));
   }
   .modal-title { font-size: 1.15rem; font-weight: 600; }
   .close-button {
@@ -665,6 +715,7 @@ const CARD_CSS = `
     line-height: 1;
     cursor: pointer;
     padding: 0 4px;
+    flex: 0 0 auto;
   }
   .modal-summary {
     display: flex;

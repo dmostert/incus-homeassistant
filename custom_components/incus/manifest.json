@@ -10,5 +10,5 @@
   "issue_tracker": "https://github.com/dmostert/incus-homeassistant/issues",
   "loggers": ["custom_components.incus"],
   "requirements": [],
-  "version": "0.2.3"
+  "version": "0.2.4"
 }

@@ -115,3 +115,6 @@ def test_dashboard_frontend_asset_exists() -> None:
     assert "IncusDashboardCard" in content
     assert "custom:incus-dashboard-card" in content
     assert "hass-more-info" in content
+    assert 'class="modal-body"' in content
+    assert "overscroll-behavior: contain" in content
+    assert "scrollbar-width: thin" in content
