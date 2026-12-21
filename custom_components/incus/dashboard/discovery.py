@@ -76,11 +76,12 @@ def _resource_title(kind: str, key: str | None, device: Any, fallback: str) -> s
     return key or fallback
 
 
-def _entity_payload(row: Any, state: Any) -> dict[str, Any]:
+def _entity_payload(row: Any, state: Any, metric: str) -> dict[str, Any]:
     attrs = getattr(state, "attributes", {}) if state is not None else {}
     return {
         "entity_id": row.entity_id,
         "unique_id": row.unique_id,
+        "metric": metric,
         "domain": row.entity_id.split(".", 1)[0],
         "name": (
             getattr(row, "original_name", None)
@@ -93,6 +94,22 @@ def _entity_payload(row: Any, state: Any) -> dict[str, Any]:
         "unit": attrs.get("unit_of_measurement"),
         "device_class": attrs.get("device_class"),
     }
+
+
+def _entity_metric(row: Any, entry_id: str, kind: str, key: str | None) -> str:
+    """Return the metric/description suffix of an entity unique id."""
+    unique_id = getattr(row, "unique_id", None) or ""
+    if unique_id == f"{entry_id}_refresh":
+        return "refresh"
+    if kind == "server":
+        prefix = f"{entry_id}_server_"
+        if unique_id.startswith(prefix):
+            return unique_id[len(prefix) :]
+    elif key:
+        prefix = f"{entry_id}_{key}_"
+        if unique_id.startswith(prefix):
+            return unique_id[len(prefix) :]
+    return unique_id.rsplit("_", 1)[-1] if unique_id else row.entity_id
 
 
 def build_inventory(hass: HomeAssistant) -> dict[str, Any]:
@@ -133,7 +150,8 @@ def build_inventory(hass: HomeAssistant) -> dict[str, Any]:
                 },
             )
             state = hass.states.get(row.entity_id)
-            resource["entities"].append(_entity_payload(row, state))
+            metric = _entity_metric(row, entry.entry_id, kind, key)
+            resource["entities"].append(_entity_payload(row, state, metric))
 
         if not resources:
             continue

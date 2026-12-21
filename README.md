@@ -134,9 +134,12 @@ Open the integration's **Configure** dialog to change:
 
 ## Dashboard
 
-The integration can serve an optional dynamic dashboard strategy that builds
-views from the configured servers, instances and enabled storage entities (no
-dashboard storage is modified).
+The integration can serve an optional dynamic dashboard strategy that builds a
+compact list from the configured servers and enabled storage entities (no
+dashboard storage is modified). Instances are shown as a simple table with
+**Name / Status / CPU / RAM**; clicking a row opens a details dialog with all
+state values and controls. Storage (when enabled) is shown as a compact
+usage/used-total list.
 
 The strategy module is served at `/incus_dashboard/incus-dashboard.js` and may
 already be loaded automatically as an extra frontend module. If not, add it

@@ -46,6 +46,11 @@ async def test_dashboard_inventory_and_response(
     entities = {entity["entity_id"]: entity for entity in instance["entities"]}
     assert "sensor.web_status" in entities
     assert entities["sensor.web_status"]["state"] == "Running"
+    assert entities["sensor.web_status"]["metric"] == "status"
+    assert entities["sensor.web_cpu_usage"]["metric"] == "cpu_usage"
+    assert (
+        entities["sensor.web_memory_usage_percent"]["metric"] == "memory_usage_percent"
+    )
     assert "button.web_shutdown" in entities
     assert "switch.web_power" in entities
 
@@ -107,3 +112,6 @@ def test_dashboard_frontend_asset_exists() -> None:
     content = path.read_text(encoding="utf-8")
     assert "incus-dashboard" in content
     assert "incus/dashboard_models" in content
+    assert "IncusDashboardCard" in content
+    assert "custom:incus-dashboard-card" in content
+    assert "hass-more-info" in content
