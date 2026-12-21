@@ -166,7 +166,16 @@ All instance services accept `instance` (name), optional `project`, `force`,
   `incus config trust add-certificate <cert>` (or `incus config trust add`).
 - **"Failed to connect to the Incus server"** — check the host/port and that
   `core.https_address` is set, or verify the Unix socket path and that it is
-  reachable from the Home Assistant process.
+  reachable from the Home Assistant process. The add-integration form now shows
+  a `Last error:` line with the exact connection/TLS/API failure.
+- **Certificate errors** — ensure the client certificate is trusted on Incus
+  (`incus config trust add-certificate <cert>` or `incus config trust add`), or
+  disable **Verify server certificate** / supply the server CA certificate for a
+  self-signed endpoint.
+- **More detail** — connection attempts and failures are logged to Home
+  Assistant; download the integration diagnostics from the config entry menu for
+  a redacted snapshot of connection settings, coordinator error state and
+  fetched resources/operations.
 - Enable debug logging for more detail:
 
   ```yaml

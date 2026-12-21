@@ -34,6 +34,7 @@ from .incus_client import (
     IncusClient,
     IncusConnectionParams,
     IncusError,
+    describe_connection,
 )
 from .services import async_setup_services, async_unload_services
 
@@ -86,11 +87,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(client.close)
 
     try:
+        _LOGGER.debug(
+            "Setting up Incus entry %s (%s): %s",
+            entry.title,
+            entry.entry_id,
+            describe_connection(params),
+        )
         await client.async_connect()
         await client.async_get_server()
     except IncusAuthError as err:
+        _LOGGER.warning("Incus entry %s authentication failed: %s", entry.title, err)
         raise ConfigEntryAuthFailed(str(err)) from err
     except IncusError as err:
+        _LOGGER.warning(
+            "Unable to connect Incus entry %s: %s: %s",
+            entry.title,
+            type(err).__name__,
+            err,
+        )
         raise ConfigEntryNotReady(f"Unable to connect to Incus: {err}") from err
 
     coordinator = IncusCoordinator(hass, entry, client)

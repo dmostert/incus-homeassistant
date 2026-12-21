@@ -12,7 +12,7 @@
       },
       "tls": {
         "title": "Connect over TLS",
-        "description": "Connect to a remote Incus server using a trusted client certificate.",
+        "description": "Connect to a remote Incus server using a trusted client certificate.{error_detail}",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -29,16 +29,16 @@
       },
       "unix": {
         "title": "Connect over Unix socket",
-        "description": "Connect to an Incus server running on the same host as Home Assistant.",
+        "description": "Connect to an Incus server running on the same host as Home Assistant.{error_detail}",
         "data": {
           "socket_path": "Unix socket path"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to the Incus server.",
-      "invalid_auth": "The Incus server does not trust this client certificate.",
-      "api_error": "The Incus server returned an error.",
+      "cannot_connect": "Failed to connect to the Incus server. Check the host, port/socket path, TLS certificate and that the Incus API is reachable from Home Assistant.",
+      "invalid_auth": "The Incus server rejected or does not trust this client. Make sure the certificate is trusted on the server.",
+      "api_error": "The Incus server returned an error. See the error details below.",
       "unknown": "Unexpected error; check the Home Assistant logs for details."
     },
     "abort": {

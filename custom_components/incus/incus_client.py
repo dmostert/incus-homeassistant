@@ -21,6 +21,7 @@ import json
 import logging
 import ssl
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -86,6 +87,26 @@ class IncusConnectionParams:
     extra_headers: dict[str, str] = field(default_factory=dict)
 
 
+def describe_connection(params: IncusConnectionParams) -> dict[str, Any]:
+    """Return a log-safe description of the connection parameters."""
+    return {
+        "connection_type": params.connection_type,
+        "host": params.host,
+        "port": params.port,
+        "verify_ssl": params.verify_ssl,
+        "socket_path": params.socket_path,
+        "has_client_cert": bool(params.client_cert),
+        "has_client_key": bool(params.client_key),
+        "has_ca_cert": bool(params.ca_cert),
+    }
+
+
+def _connection_target(params: IncusConnectionParams) -> str:
+    if params.connection_type == CONNECTION_UNIX:
+        return f"unix://{params.socket_path or DEFAULT_SOCKET_PATH}"
+    return f"https://{params.host}:{params.port}"
+
+
 def build_ssl_context(params: IncusConnectionParams) -> ssl.SSLContext:
     """Build an :class:`ssl.SSLContext` from the connection parameters.
 
@@ -96,12 +117,21 @@ def build_ssl_context(params: IncusConnectionParams) -> ssl.SSLContext:
     This performs blocking filesystem and OpenSSL I/O; callers on the event
     loop must run it in an executor (e.g. ``asyncio.to_thread``).
     """
+    _LOGGER.debug(
+        "Building Incus SSL context (verify_ssl=%s, ca_cert=%s, client_cert=%s, "
+        "client_key=%s)",
+        params.verify_ssl,
+        bool(params.ca_cert),
+        bool(params.client_cert),
+        bool(params.client_key),
+    )
     context = ssl.create_default_context()
 
     if params.ca_cert:
         try:
             context.load_verify_locations(cadata=params.ca_cert)
-        except ssl.SSLError as err:  # pragma: no cover - defensive
+        except ssl.SSLError as err:
+            _LOGGER.debug("Custom CA certificate could not be loaded", exc_info=True)
             raise IncusConnectionError(f"Invalid CA certificate: {err}") from err
 
     if not params.verify_ssl:
@@ -109,23 +139,24 @@ def build_ssl_context(params: IncusConnectionParams) -> ssl.SSLContext:
         context.verify_mode = ssl.CERT_NONE
 
     if params.client_cert:
-        with tempfile.TemporaryDirectory(prefix="incus-cert-") as tmp_dir:
-            cert_path = Path(tmp_dir, "client.crt")
-            key_path = Path(tmp_dir, "client.key")
-            cert_path.write_text(params.client_cert, encoding="utf-8")
-            cert_path.chmod(0o600)
-            if params.client_key:
-                key_path.write_text(params.client_key, encoding="utf-8")
-                key_path.chmod(0o600)
-            try:
+        try:
+            with tempfile.TemporaryDirectory(prefix="incus-cert-") as tmp_dir:
+                cert_path = Path(tmp_dir, "client.crt")
+                key_path = Path(tmp_dir, "client.key")
+                cert_path.write_text(params.client_cert, encoding="utf-8")
+                cert_path.chmod(0o600)
+                if params.client_key:
+                    key_path.write_text(params.client_key, encoding="utf-8")
+                    key_path.chmod(0o600)
                 context.load_cert_chain(
                     certfile=str(cert_path),
                     keyfile=str(key_path) if params.client_key else None,
                 )
-            except (ssl.SSLError, OSError) as err:
-                raise IncusConnectionError(
-                    f"Invalid client certificate or key: {err}"
-                ) from err
+        except (ssl.SSLError, OSError) as err:
+            _LOGGER.debug("Client certificate could not be loaded", exc_info=True)
+            raise IncusConnectionError(
+                f"Invalid client certificate or key: {err}"
+            ) from err
 
     return context
 
@@ -147,6 +178,7 @@ class IncusClient:
         if self._session is not None:
             return
 
+        _LOGGER.debug("Connecting to Incus: %s", describe_connection(self.params))
         if self.params.connection_type == CONNECTION_UNIX:
             connector: aiohttp.BaseConnector = aiohttp.UnixConnector(
                 path=self.params.socket_path or DEFAULT_SOCKET_PATH,
@@ -168,6 +200,9 @@ class IncusClient:
             connector=connector,
             timeout=aiohttp.ClientTimeout(total=DEFAULT_REQUEST_TIMEOUT),
             headers=self.params.extra_headers,
+        )
+        _LOGGER.debug(
+            "Incus HTTP session ready for %s", _connection_target(self.params)
         )
 
     async def close(self) -> None:
@@ -194,8 +229,15 @@ class IncusClient:
         assert self._session is not None  # for type checkers
 
         url = f"{self._base_url}/{API_VERSION}{path}"
-        request_timeout = aiohttp.ClientTimeout(
-            total=timeout or DEFAULT_REQUEST_TIMEOUT
+        request_timeout_value = timeout or DEFAULT_REQUEST_TIMEOUT
+        request_timeout = aiohttp.ClientTimeout(total=request_timeout_value)
+        started = time.monotonic()
+        _LOGGER.debug(
+            "Incus request: %s %s (timeout=%ss, params=%s)",
+            method,
+            url,
+            request_timeout_value,
+            params,
         )
 
         try:
@@ -209,23 +251,74 @@ class IncusClient:
                 text = await response.text()
                 status = response.status
         except TimeoutError as err:
+            _LOGGER.debug("Incus request timed out: %s %s", method, url)
             raise IncusConnectionError(
-                f"Timed out talking to Incus at {self._base_url}"
+                f"Timed out after {request_timeout_value}s talking to Incus at "
+                f"{self._base_url}{path}"
             ) from err
-        except (aiohttp.ClientError, OSError) as err:
+        except aiohttp.ClientConnectorCertificateError as err:
+            _LOGGER.debug(
+                "Incus TLS certificate verification failed for %s",
+                self._base_url,
+                exc_info=True,
+            )
             raise IncusConnectionError(
-                f"Error connecting to Incus at {self._base_url}: {err}"
+                f"TLS certificate verification failed for {self._base_url}: {err}. "
+                "Disable 'Verify server certificate' or provide the server CA "
+                "certificate."
+            ) from err
+        except aiohttp.ClientConnectorError as err:
+            os_error = getattr(err, "os_error", None)
+            detail = getattr(os_error, "strerror", None) or str(err)
+            _LOGGER.debug(
+                "Incus connection failed for %s",
+                self._base_url,
+                exc_info=True,
+            )
+            raise IncusConnectionError(
+                f"Could not connect to Incus at {self._base_url}: {detail}"
+            ) from err
+        except (aiohttp.ClientError, OSError, ssl.SSLError) as err:
+            _LOGGER.debug(
+                "Incus request failed: %s %s",
+                method,
+                url,
+                exc_info=True,
+            )
+            raise IncusConnectionError(
+                f"Error connecting to Incus at {self._base_url}: "
+                f"{type(err).__name__}: {err}"
             ) from err
 
+        elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+        _LOGGER.debug(
+            "Incus response: %s %s -> HTTP %s (%s ms)",
+            method,
+            url,
+            status,
+            elapsed_ms,
+        )
+
         if status in (401, 403):
+            detail = f" Server replied: {text[:200]}" if text else ""
+            _LOGGER.debug(
+                "Incus authorization failed at %s: HTTP %s%s", url, status, detail
+            )
             raise IncusAuthError(
-                "The Incus server refused the request. Make sure the client "
-                "certificate is trusted (e.g. 'incus config trust add')."
+                f"The Incus server at {self._base_url} refused the request "
+                f"(HTTP {status}). Make sure the client certificate is trusted "
+                f"(e.g. 'incus config trust add').{detail}"
             )
 
         try:
             payload: dict[str, Any] = json.loads(text) if text else {}
         except ValueError as err:
+            _LOGGER.debug(
+                "Incus returned invalid JSON for %s (HTTP %s): %s",
+                url,
+                status,
+                text[:200],
+            )
             raise IncusError(
                 f"Invalid JSON response from Incus (HTTP {status}): {text[:200]}"
             ) from err
@@ -251,9 +344,19 @@ class IncusClient:
         payload = await self._request("GET", "")
         metadata = self._metadata(payload) or {}
         auth = metadata.get("auth")
+        environment = metadata.get("environment") or {}
+        _LOGGER.debug(
+            "Incus server info: auth=%s server_name=%s version=%s api_version=%s",
+            auth,
+            environment.get("server_name"),
+            environment.get("server_version"),
+            metadata.get("api_version"),
+        )
         if auth == "untrusted":
             raise IncusAuthError(
-                "The Incus server does not trust this client certificate"
+                "The Incus server reports auth='untrusted': it does not trust "
+                "this client certificate. Add the certificate on the server "
+                "with 'incus config trust add'."
             )
         return metadata
 

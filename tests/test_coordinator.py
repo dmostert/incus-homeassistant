@@ -22,6 +22,8 @@ from custom_components.incus.const import (
 from custom_components.incus.incus_client import (
     IncusAuthError,
     IncusConnectionError,
+    IncusConnectionParams,
+    describe_connection,
 )
 
 from .conftest import INSTANCE_RAW, FakeIncusClient, instance
@@ -257,3 +259,56 @@ async def test_missing_instance_metrics_use_fallbacks(
     await hass.async_block_till_done()
     assert coordinator.data.instances["default/web"].memory_peak == 40_000_000
     assert hass.states.get("sensor.web_memory_peak").state == "40000000"
+
+
+def test_describe_connection_hides_secrets() -> None:
+    """The connection diagnostics never include certificate/key contents."""
+    params = IncusConnectionParams(
+        connection_type="tls",
+        host="incus.local",
+        port=8443,
+        verify_ssl=False,
+        client_cert="SECRET CERT",
+        client_key="SECRET KEY",
+        ca_cert="SECRET CA",
+    )
+    description = describe_connection(params)
+    assert description["host"] == "incus.local"
+    assert description["verify_ssl"] is False
+    assert description["has_client_cert"] is True
+    assert description["has_client_key"] is True
+    assert description["has_ca_cert"] is True
+    assert "SECRET" not in str(description)
+
+
+async def test_optional_endpoint_failures_do_not_block_setup(
+    hass: HomeAssistant, fake_client: FakeIncusClient, config_entry: MockConfigEntry
+) -> None:
+    """Authorization failures on optional endpoints don't fail setup."""
+    fake_client.resources_error = IncusAuthError("resources forbidden")
+    fake_client.operations_error = IncusConnectionError("operations unavailable")
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = config_entry.runtime_data
+    assert coordinator.data.resources is None
+    assert coordinator.data.operations is None
+    assert hass.states.get("sensor.web_status") is not None
+
+
+async def test_diagnostics_include_connection_and_errors(
+    hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry: MockConfigEntry
+) -> None:
+    """Diagnostics include safe connection info, resources and operations."""
+    from custom_components.incus.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, setup_entry)
+    assert diagnostics["connection"]["host"] == "incus.local"
+    assert diagnostics["connection"]["port"] == 8443
+    assert diagnostics["resources"]["memory_total"] == 16_000_000_000
+    assert diagnostics["operations"]["total"] == 2
+    assert diagnostics["coordinator"]["last_update_success"] is True

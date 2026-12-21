@@ -691,10 +691,14 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
         resources = previous.resources if previous is not None else None
         try:
             resources = _parse_resources(await self.client.async_get_resources())
-        except IncusAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
         except IncusError as err:
-            _LOGGER.debug("Unable to read server resources: %s", err)
+            # Optional endpoint: restricted clients may be denied access. Keep
+            # the previous (or no) data instead of blocking the integration.
+            _LOGGER.debug(
+                "Unable to read server resources (optional): %s: %s",
+                type(err).__name__,
+                err,
+            )
 
         # Operations (optional) ---------------------------------------
         operations = previous.operations if previous is not None else None
@@ -702,10 +706,12 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
             operations = _parse_operations(
                 await self.client.async_get_operations(all_projects=self.all_projects)
             )
-        except IncusAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
         except IncusError as err:
-            _LOGGER.debug("Unable to read server operations: %s", err)
+            _LOGGER.debug(
+                "Unable to read server operations (optional): %s: %s",
+                type(err).__name__,
+                err,
+            )
 
         # Storage ------------------------------------------------------
         pools: dict[str, PoolData] = previous.pools if previous is not None else {}

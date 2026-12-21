@@ -161,6 +161,8 @@ async def test_tls_flow_errors(
     )
     assert result["type"] == "form"
     assert result["errors"] == {"base": expected}
+    assert "Last error:" in result["description_placeholders"]["error_detail"]
+    assert str(error) in result["description_placeholders"]["error_detail"]
     assert not hass.config_entries.async_entries(DOMAIN)
 
 

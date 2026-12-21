@@ -59,9 +59,32 @@ from .incus_client import (
     IncusConnectionError,
     IncusConnectionParams,
     IncusError,
+    describe_connection,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _connection_label(params: IncusConnectionParams) -> str:
+    if params.connection_type == CONNECTION_UNIX:
+        return f"unix://{params.socket_path or DEFAULT_SOCKET_PATH}"
+    return f"https://{params.host}:{params.port}"
+
+
+def _error_detail(err: Exception) -> str:
+    """Return a concise, log-safe error description for the form."""
+    message = str(err).strip()
+    if isinstance(err, IncusAPIError):
+        details = [message or "Incus API error"]
+        if err.status_code is not None:
+            details.append(f"HTTP {err.status_code}")
+        if err.error_code is not None:
+            details.append(f"error code {err.error_code}")
+        return f"{type(err).__name__}: {', '.join(details)}"
+    if message:
+        return f"{type(err).__name__}: {message}"
+    return type(err).__name__
+
 
 _PEM_TEXT = TextSelector(TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT))
 _PEM_SECRET = TextSelector(
@@ -91,14 +114,34 @@ async def _async_validate_connection(
 ) -> tuple[str, str]:
     """Validate the connection and return (title, unique_id)."""
     client = IncusClient(params)
+    _LOGGER.debug(
+        "Validating Incus connection to %s: %s",
+        _connection_label(params),
+        describe_connection(params),
+    )
     try:
         await client.async_connect()
         server = await client.async_get_server()
+    except Exception as err:
+        _LOGGER.debug(
+            "Incus connection validation to %s failed: %s",
+            _connection_label(params),
+            _error_detail(err),
+            exc_info=True,
+        )
+        raise
     finally:
         await client.close()
 
     environment: dict[str, Any] = server.get("environment") or {}
     title = environment.get("server_name") or params.host or NAME
+    _LOGGER.debug(
+        "Incus connection validated: %s server=%s version=%s api_version=%s",
+        _connection_label(params),
+        title,
+        environment.get("server_version"),
+        server.get("api_version"),
+    )
 
     fingerprint = environment.get("certificate_fingerprint")
     if fingerprint:
@@ -130,6 +173,7 @@ class IncusConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle a TLS (remote) connection."""
         errors: dict[str, str] = {}
+        error_detail = ""
 
         if user_input is not None:
             params = IncusConnectionParams(
@@ -143,16 +187,38 @@ class IncusConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             try:
                 title, unique_id = await _async_validate_connection(self.hass, params)
-            except IncusAuthError:
+            except IncusAuthError as err:
                 errors["base"] = "invalid_auth"
-            except IncusConnectionError:
+                error_detail = _error_detail(err)
+                _LOGGER.warning(
+                    "Incus TLS authentication failed for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
+            except IncusConnectionError as err:
                 errors["base"] = "cannot_connect"
+                error_detail = _error_detail(err)
+                _LOGGER.warning(
+                    "Incus TLS connection failed for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
             except IncusAPIError as err:
                 errors["base"] = "api_error"
-                _LOGGER.debug("Incus API error during setup: %s", err)
+                error_detail = _error_detail(err)
+                _LOGGER.warning(
+                    "Incus API error during TLS setup for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
             except IncusError as err:
                 errors["base"] = "unknown"
-                _LOGGER.exception("Unexpected Incus error during setup: %s", err)
+                error_detail = _error_detail(err)
+                _LOGGER.exception(
+                    "Unexpected Incus error during TLS setup for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
             else:
                 await self.async_set_unique_id(unique_id)
                 self._abort_if_unique_id_configured()
@@ -165,7 +231,14 @@ class IncusConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
         return self.async_show_form(
-            step_id="tls", data_schema=TLS_SCHEMA, errors=errors
+            step_id="tls",
+            data_schema=TLS_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "error_detail": (
+                    f"\n\nLast error: {error_detail}" if error_detail else ""
+                )
+            },
         )
 
     async def async_step_unix(
@@ -173,6 +246,7 @@ class IncusConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle a local Unix socket connection."""
         errors: dict[str, str] = {}
+        error_detail = ""
 
         if user_input is not None:
             params = IncusConnectionParams(
@@ -181,16 +255,38 @@ class IncusConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             try:
                 title, unique_id = await _async_validate_connection(self.hass, params)
-            except IncusAuthError:
+            except IncusAuthError as err:
                 errors["base"] = "invalid_auth"
-            except IncusConnectionError:
+                error_detail = _error_detail(err)
+                _LOGGER.warning(
+                    "Incus Unix socket authentication failed for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
+            except IncusConnectionError as err:
                 errors["base"] = "cannot_connect"
+                error_detail = _error_detail(err)
+                _LOGGER.warning(
+                    "Incus Unix socket connection failed for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
             except IncusAPIError as err:
                 errors["base"] = "api_error"
-                _LOGGER.debug("Incus API error during setup: %s", err)
+                error_detail = _error_detail(err)
+                _LOGGER.warning(
+                    "Incus API error during Unix socket setup for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
             except IncusError as err:
                 errors["base"] = "unknown"
-                _LOGGER.exception("Unexpected Incus error during setup: %s", err)
+                error_detail = _error_detail(err)
+                _LOGGER.exception(
+                    "Unexpected Incus error during Unix socket setup for %s: %s",
+                    _connection_label(params),
+                    error_detail,
+                )
             else:
                 await self.async_set_unique_id(unique_id)
                 self._abort_if_unique_id_configured()
@@ -203,7 +299,14 @@ class IncusConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
         return self.async_show_form(
-            step_id="unix", data_schema=UNIX_SCHEMA, errors=errors
+            step_id="unix",
+            data_schema=UNIX_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "error_detail": (
+                    f"\n\nLast error: {error_detail}" if error_detail else ""
+                )
+            },
         )
 
     @staticmethod
