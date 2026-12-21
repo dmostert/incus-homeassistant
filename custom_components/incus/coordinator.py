@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -137,6 +138,37 @@ class IncusData:
     pools: dict[str, PoolData]
 
 
+_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kKmMgGtTpPeE]?i?[bB]?)\s*$")
+_SIZE_FACTORS = {
+    "": 1,
+    "b": 1,
+    "k": 1024,
+    "kb": 1024,
+    "ki": 1024,
+    "kib": 1024,
+    "m": 1024**2,
+    "mb": 1024**2,
+    "mi": 1024**2,
+    "mib": 1024**2,
+    "g": 1024**3,
+    "gb": 1024**3,
+    "gi": 1024**3,
+    "gib": 1024**3,
+    "t": 1024**4,
+    "tb": 1024**4,
+    "ti": 1024**4,
+    "tib": 1024**4,
+    "p": 1024**5,
+    "pb": 1024**5,
+    "pi": 1024**5,
+    "pib": 1024**5,
+    "e": 1024**6,
+    "eb": 1024**6,
+    "ei": 1024**6,
+    "eib": 1024**6,
+}
+
+
 def _int(value: Any) -> int:
     """Best effort conversion to int."""
     try:
@@ -145,18 +177,42 @@ def _int(value: Any) -> int:
         return 0
 
 
+def _parse_size(value: Any) -> int | None:
+    """Parse an Incus size string (for example ``1GiB``) into bytes."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value) if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    match = _SIZE_RE.match(value)
+    if match is None:
+        return None
+    number, unit = match.groups()
+    factor = _SIZE_FACTORS.get(unit.lower())
+    if factor is None:
+        return None
+    return int(float(number) * factor)
+
+
 def _percent(used: int, total: int) -> float | None:
     if not total:
         return None
     return round(used / total * 100, 2)
 
 
-def _parse_instance(raw: dict[str, Any]) -> InstanceData:
+def _parse_instance(
+    raw: dict[str, Any], pool_totals: dict[str, int] | None = None
+) -> InstanceData:
     state: dict[str, Any] = raw.get("state") or {}
     cpu: dict[str, Any] = state.get("cpu") or {}
     memory: dict[str, Any] = state.get("memory") or {}
     disk: dict[str, Any] = state.get("disk") or {}
     network: dict[str, Any] = state.get("network") or {}
+    config: dict[str, Any] = raw.get("expanded_config") or raw.get("config") or {}
+    devices: dict[str, Any] = raw.get("expanded_devices") or raw.get("devices") or {}
 
     name = raw.get("name", "")
     project = raw.get("project") or "default"
@@ -165,9 +221,14 @@ def _parse_instance(raw: dict[str, Any]) -> InstanceData:
     disk_total = 0
     disk_read = 0
     disk_written = 0
-    for entry in disk.values():
+    for device_name, entry in disk.items():
         disk_usage += _int(entry.get("usage"))
-        disk_total += _int(entry.get("total"))
+        total = _int(entry.get("total"))
+        if not total and pool_totals:
+            device = devices.get(device_name)
+            if isinstance(device, dict):
+                total = pool_totals.get(device.get("pool"), 0)
+        disk_total += total
         counters = entry.get("counters") or {}
         disk_read += _int(counters.get("bytes_read"))
         disk_written += _int(counters.get("bytes_written"))
@@ -187,6 +248,8 @@ def _parse_instance(raw: dict[str, Any]) -> InstanceData:
 
     memory_usage = _int(memory.get("usage"))
     memory_total = _int(memory.get("total"))
+    if not memory_total:
+        memory_total = _parse_size(config.get("limits.memory")) or 0
 
     status = state.get("status") or raw.get("status") or "Unknown"
     started_at = state.get("started_at")
@@ -309,6 +372,10 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
         # Keeps the previous CPU sample so we can turn the cumulative counter
         # into a percentage: {instance_key: (usage_ns, monotonic_ts)}.
         self._cpu_samples: dict[str, tuple[int, float]] = {}
+        # Tracks the peak memory usage per active boot: {key: (peak, started_at)}.
+        # Used as a fallback when the server does not report usage_peak
+        # (for example QEMU instances without a full guest agent).
+        self._memory_peaks: dict[str, tuple[int, str | None]] = {}
 
         update_interval = timedelta(
             seconds=entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
@@ -349,29 +416,6 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
 
         server = _parse_server(server_raw)
 
-        # Instances ----------------------------------------------------
-        now = time.monotonic()
-        instances: dict[str, InstanceData] = {}
-        for raw in instances_raw:
-            instance = _parse_instance(raw)
-            if raw.get("state") is None:
-                # Fall back to an explicit state call when the server did not
-                # inline the state with recursion=2.
-                try:
-                    state = await self.client.async_get_instance_state(
-                        instance.name, project=instance.project
-                    )
-                except IncusError:
-                    state = {}
-                raw = {**raw, "state": state}
-                instance = _parse_instance(raw)
-            self._apply_cpu_percent(instance, now)
-            instances[instance.key] = instance
-
-        # Drop stale CPU samples so the dict cannot grow forever.
-        for key in set(self._cpu_samples) - set(instances):
-            self._cpu_samples.pop(key, None)
-
         # Storage ------------------------------------------------------
         pools: dict[str, PoolData] = {}
         volumes: dict[str, VolumeData] = {}
@@ -387,6 +431,34 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
             pools[pool.name] = pool
             for volume in pool_volumes:
                 volumes[volume.key] = volume
+
+        pool_totals = {name: pool.total for name, pool in pools.items()}
+
+        # Instances ----------------------------------------------------
+        now = time.monotonic()
+        instances: dict[str, InstanceData] = {}
+        for raw in instances_raw:
+            instance = _parse_instance(raw, pool_totals)
+            if raw.get("state") is None:
+                # Fall back to an explicit state call when the server did not
+                # inline the state with recursion=2.
+                try:
+                    state = await self.client.async_get_instance_state(
+                        instance.name, project=instance.project
+                    )
+                except IncusError:
+                    state = {}
+                raw = {**raw, "state": state}
+                instance = _parse_instance(raw, pool_totals)
+            self._apply_cpu_percent(instance, now)
+            self._apply_memory_peak(instance)
+            instances[instance.key] = instance
+
+        # Drop stale samples so the dicts cannot grow forever.
+        for key in set(self._cpu_samples) - set(instances):
+            self._cpu_samples.pop(key, None)
+        for key in set(self._memory_peaks) - set(instances):
+            self._memory_peaks.pop(key, None)
 
         return IncusData(
             server=server,
@@ -454,6 +526,22 @@ class IncusCoordinator(DataUpdateCoordinator[IncusData]):
         instance.cpu_percent = round(
             delta / (elapsed * capacity_ns_per_second) * 100, 2
         )
+
+    def _apply_memory_peak(self, instance: InstanceData) -> None:
+        """Fill in a missing memory peak from the highest observed usage."""
+        if not instance.is_active:
+            self._memory_peaks.pop(instance.key, None)
+            return
+
+        previous = self._memory_peaks.get(instance.key)
+        if previous is None or previous[1] != instance.started_at:
+            tracked = 0
+        else:
+            tracked = previous[0]
+
+        peak = max(instance.memory_peak, tracked, instance.memory_usage)
+        self._memory_peaks[instance.key] = (peak, instance.started_at)
+        instance.memory_peak = peak
 
     # ------------------------------------------------------------------
     # Actions

@@ -59,6 +59,8 @@
         },
         "data_description": {
           "all_projects": "Discover instances and volumes from every Incus project, not just the default one.",
+          "enable_volume_sensors": "Create sensors for individual storage volumes. Disabled by default.",
+          "enable_pool_sensors": "Create sensors for storage pools. Disabled by default.",
           "enable_performance_sensors": "Disable to keep only status/capacity sensors and reduce polling load."
         }
       }

@@ -89,11 +89,13 @@ For every instance the integration creates a device with:
 
 Storage pools get a device with used/free/total space, usage percentage, inode
 counters and the number of volumes. Storage volumes get a device with used and
-total space, usage percentage and a "used by" counter.
+total space, usage percentage and a "used by" counter. Both are **disabled by
+default** (they can create many entities on busy servers) and can be enabled in
+the integration options.
 
 The server itself is exposed as a hub device with the running/total instance
-counts, volume and pool counts, server/API/kernel versions, storage driver and a
-**Refresh** button.
+counts, optional volume and pool counts, server/API/kernel versions, storage
+driver and a **Refresh** button.
 
 Performance sensors (CPU, memory, disk, network) can be disabled in the options
 to reduce polling load; only the status/capacity sensors remain.
@@ -105,7 +107,9 @@ Open the integration's **Configure** dialog to change:
 - **Update interval** — how often the server is polled (seconds).
 - **Include all projects** — discover instances and volumes from every Incus
   project instead of only the default one.
-- **Instance / storage volume / storage pool sensors** — toggle sensor groups.
+- **Instance sensors** — toggle instance sensors.
+- **Storage volume / storage pool sensors** — opt-in sensors for the individual
+  volumes and pools (disabled by default).
 - **Performance sensors** — enable or disable the CPU/memory/disk/network
   metrics.
 

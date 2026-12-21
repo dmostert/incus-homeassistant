@@ -130,7 +130,7 @@ INSTANCE_SENSORS: tuple[IncusInstanceSensorDescription, ...] = (
         device_class=SensorDeviceClass.DATA_SIZE,
         native_unit_of_measurement=UnitOfInformation.BYTES,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda instance: instance.memory_total or None,
+        value_fn=lambda instance: instance.memory_total,
     ),
     IncusInstanceSensorDescription(
         key="memory_peak",
@@ -139,7 +139,7 @@ INSTANCE_SENSORS: tuple[IncusInstanceSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfInformation.BYTES,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda instance: instance.memory_peak or None,
+        value_fn=lambda instance: instance.memory_peak,
     ),
     IncusInstanceSensorDescription(
         key="swap_usage",
@@ -173,7 +173,7 @@ INSTANCE_SENSORS: tuple[IncusInstanceSensorDescription, ...] = (
         device_class=SensorDeviceClass.DATA_SIZE,
         native_unit_of_measurement=UnitOfInformation.BYTES,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda instance: instance.disk_total or None,
+        value_fn=lambda instance: instance.disk_total,
     ),
     IncusInstanceSensorDescription(
         key="disk_read",
@@ -497,6 +497,9 @@ async def async_setup_entry(
     """Set up the Incus sensors."""
     coordinator: IncusCoordinator = entry.runtime_data
 
+    enable_volume_sensors = entry.options.get(CONF_ENABLE_VOLUME_SENSORS, False)
+    enable_pool_sensors = entry.options.get(CONF_ENABLE_POOL_SENSORS, False)
+
     if entry.options.get(CONF_ENABLE_INSTANCE_SENSORS, True):
         enabled = tuple(
             description
@@ -518,7 +521,7 @@ async def async_setup_entry(
         instance_discoverer()
         entry.async_on_unload(coordinator.async_add_listener(instance_discoverer))
 
-    if entry.options.get(CONF_ENABLE_VOLUME_SENSORS, True):
+    if enable_volume_sensors:
         volume_discoverer = EntityDiscoverer(
             hass,
             coordinator,
@@ -533,7 +536,7 @@ async def async_setup_entry(
         volume_discoverer()
         entry.async_on_unload(coordinator.async_add_listener(volume_discoverer))
 
-    if entry.options.get(CONF_ENABLE_POOL_SENSORS, True):
+    if enable_pool_sensors:
         pool_discoverer = EntityDiscoverer(
             hass,
             coordinator,
@@ -548,10 +551,13 @@ async def async_setup_entry(
         pool_discoverer()
         entry.async_on_unload(coordinator.async_add_listener(pool_discoverer))
 
-    # Server (hub) sensors are always created, once.
+    # Server (hub) sensors are always created, once. Storage aggregate counts
+    # follow the same opt-in as the storage entities themselves.
     async_add_entities(
         [
             IncusServerSensor(coordinator, entry, description)
             for description in SERVER_SENSORS
+            if (description.key != "volumes_total" or enable_volume_sensors)
+            and (description.key != "pools_total" or enable_pool_sensors)
         ]
     )

@@ -190,3 +190,39 @@ async def test_setup_fails_on_auth_error(
 
     assert not await hass.config_entries.async_setup(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_missing_instance_metrics_use_fallbacks(
+    hass: HomeAssistant, fake_client: FakeIncusClient, config_entry: MockConfigEntry
+) -> None:
+    """Missing peak/total values fall back to observed or configured data."""
+    raw = deepcopy(INSTANCE_RAW)
+    raw["state"]["memory"].pop("usage_peak")
+    raw["state"]["memory"].pop("total")
+    raw["state"]["disk"]["root"].pop("total")
+    raw["expanded_config"] = {"limits.memory": "128MiB"}
+    raw["expanded_devices"] = {"root": {"type": "disk", "pool": "local", "path": "/"}}
+    fake_client.instances_raw = [raw]
+
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = config_entry.runtime_data
+    web = coordinator.data.instances["default/web"]
+    assert web.memory_peak == 25_000_000
+    assert web.memory_total == 128 * 1024 * 1024
+    assert web.disk_total == 100_000_000_000
+
+    assert hass.states.get("sensor.web_memory_peak").state == "25000000"
+    assert hass.states.get("sensor.web_memory_total").state == str(128 * 1024 * 1024)
+    assert hass.states.get("sensor.web_disk_total").state == "100000000000"
+
+    # A later, higher memory usage raises the tracked peak.
+    updated = deepcopy(raw)
+    updated["state"]["memory"]["usage"] = 40_000_000
+    fake_client.instances_raw = [updated]
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert coordinator.data.instances["default/web"].memory_peak == 40_000_000
+    assert hass.states.get("sensor.web_memory_peak").state == "40000000"

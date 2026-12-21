@@ -235,11 +235,11 @@ class IncusOptionsFlow(OptionsFlow):
                 ): cv.boolean,
                 vol.Optional(
                     CONF_ENABLE_VOLUME_SENSORS,
-                    default=options.get(CONF_ENABLE_VOLUME_SENSORS, True),
+                    default=options.get(CONF_ENABLE_VOLUME_SENSORS, False),
                 ): cv.boolean,
                 vol.Optional(
                     CONF_ENABLE_POOL_SENSORS,
-                    default=options.get(CONF_ENABLE_POOL_SENSORS, True),
+                    default=options.get(CONF_ENABLE_POOL_SENSORS, False),
                 ): cv.boolean,
                 vol.Optional(
                     CONF_ENABLE_PERFORMANCE_SENSORS,

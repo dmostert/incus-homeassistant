@@ -7,6 +7,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.incus.const import (
     CONF_ENABLE_PERFORMANCE_SENSORS,
+    CONF_ENABLE_POOL_SENSORS,
     CONF_ENABLE_VOLUME_SENSORS,
 )
 
@@ -40,9 +41,19 @@ async def test_instance_entities(
 
 
 async def test_volume_and_pool_entities(
-    hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry: MockConfigEntry
+    hass: HomeAssistant, fake_client: FakeIncusClient, make_entry
 ) -> None:
-    """Volume and storage pool sensors are created."""
+    """Volume and storage pool sensors are created when opted in."""
+    entry = make_entry(
+        options={
+            CONF_ENABLE_VOLUME_SENSORS: True,
+            CONF_ENABLE_POOL_SENSORS: True,
+        }
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
     assert hass.states.get("sensor.local_data_used_space").state == "25000000"
     assert hass.states.get("sensor.local_data_total_space").state == "100000000"
     assert hass.states.get("sensor.local_data_usage").state == "25.0"
@@ -62,17 +73,46 @@ async def test_volume_and_pool_entities(
     assert hass.states.get("sensor.storage_pool_local_volumes").state == "1"
 
 
+async def test_storage_entities_disabled_by_default(
+    hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry: MockConfigEntry
+) -> None:
+    """Storage entities are not created unless enabled in the options."""
+    assert hass.states.get("sensor.local_data_usage") is None
+    assert hass.states.get("sensor.storage_pool_local_usage") is None
+    assert hass.states.get("sensor.incus_incus_test_volumes_total") is None
+    assert hass.states.get("sensor.incus_incus_test_storage_pools") is None
+    assert hass.states.get("sensor.web_status") is not None
+
+
 async def test_server_entities(
     hass: HomeAssistant, fake_client: FakeIncusClient, setup_entry: MockConfigEntry
 ) -> None:
     """Hub (server) sensors and the refresh button are created."""
     assert hass.states.get("sensor.incus_incus_test_instances_running").state == "1"
     assert hass.states.get("sensor.incus_incus_test_instances_total").state == "1"
-    assert hass.states.get("sensor.incus_incus_test_volumes_total").state == "1"
-    assert hass.states.get("sensor.incus_incus_test_storage_pools").state == "1"
+    assert hass.states.get("sensor.incus_incus_test_volumes_total") is None
+    assert hass.states.get("sensor.incus_incus_test_storage_pools") is None
     assert hass.states.get("sensor.incus_incus_test_server_version").state == "6.0.1"
     assert hass.states.get("sensor.incus_incus_test_api_version").state == "1.0"
     assert hass.states.get("button.incus_incus_test_refresh") is not None
+
+
+async def test_server_storage_counts_when_enabled(
+    hass: HomeAssistant, fake_client: FakeIncusClient, make_entry
+) -> None:
+    """Server storage counts follow the volume/pool options."""
+    entry = make_entry(
+        options={
+            CONF_ENABLE_VOLUME_SENSORS: True,
+            CONF_ENABLE_POOL_SENSORS: True,
+        }
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.incus_incus_test_volumes_total").state == "1"
+    assert hass.states.get("sensor.incus_incus_test_storage_pools").state == "1"
 
 
 async def test_performance_sensors_can_be_disabled(
